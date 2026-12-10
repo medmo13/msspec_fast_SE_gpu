@@ -1,0 +1,31 @@
+{
+  "note": "Exact measured baselines from task-5963 and task-6029 before Step 2 hotspot optimizations.",
+  "phagen_cold": {
+    "50": {"planes": 4, "emitter_plane": 2, "t_phagen_s": 1.10},
+    "183": {"planes": 6, "emitter_plane": 4, "t_phagen_s": 4.82},
+    "424": {"planes": 8, "emitter_plane": 6, "t_phagen_s": 16.19},
+    "581": {"planes": 9, "emitter_plane": 8, "t_phagen_s": 26.49},
+    "845": {"planes": 10, "emitter_plane": 8, "t_phagen_s": 49.73},
+    "1142": {"planes": 11, "emitter_plane": 10, "t_phagen_s": 83.02},
+    "1494": {"planes": 12, "emitter_plane": 11, "t_phagen_s": 131.92}
+  },
+  "polar_1d": [
+    {"order": 6, "N": 50, "fact_1th_s": 0.276, "fact_8th_s": 0.172, "gpu_v2_warm_s": 0.0338, "gpu_v2_cold_s": 2.1802, "vram_mb": 13.5, "rel_err": 2.04e-6},
+    {"order": 6, "N": 183, "fact_1th_s": 2.982, "fact_8th_s": 1.269, "gpu_v2_warm_s": 0.1122, "gpu_v2_cold_s": 2.2725, "vram_mb": 88.5, "rel_err": 3.75e-6},
+    {"order": 6, "N": 424, "fact_1th_s": 16.841, "fact_8th_s": 4.469, "gpu_v2_warm_s": 0.4001, "gpu_v2_cold_s": 2.5391, "vram_mb": 364.1, "rel_err": 8.48e-6},
+    {"order": 6, "N": 581, "fact_1th_s": 32.819, "fact_8th_s": 8.174, "gpu_v2_warm_s": 0.6328, "gpu_v2_cold_s": 2.7849, "vram_mb": 631.9, "rel_err": 7.13e-6},
+    {"order": 6, "N": 845, "fact_1th_s": 72.016, "fact_8th_s": 16.711, "gpu_v2_warm_s": 1.4013, "gpu_v2_cold_s": 3.5536, "vram_mb": 1251.7, "rel_err": 5.03e-6},
+    {"order": 6, "N": 1142, "fact_1th_s": null, "fact_8th_s": 27.876, "gpu_v2_warm_s": 2.5403, "gpu_v2_cold_s": 4.6862, "vram_mb": 2185.1, "rel_err": 3.46e-6},
+    {"order": 6, "N": 1494, "fact_1th_s": null, "fact_8th_s": 48.393, "gpu_v2_warm_s": 4.2942, "gpu_v2_cold_s": null, "vram_mb": 3627.2, "rel_err": 3.38e-6},
+    {"order": 10, "N": 50, "fact_1th_s": 0.396, "fact_8th_s": 0.237, "gpu_v2_warm_s": 0.0348, "gpu_v2_cold_s": 0.2668, "vram_mb": 13.5, "rel_err": 2.04e-6},
+    {"order": 10, "N": 183, "fact_1th_s": 4.773, "fact_8th_s": 1.597, "gpu_v2_warm_s": 0.1418, "gpu_v2_cold_s": 2.2771, "vram_mb": 88.5, "rel_err": 4.07e-6},
+    {"order": 10, "N": 424, "fact_1th_s": 28.255, "fact_8th_s": 7.176, "gpu_v2_warm_s": 0.5306, "gpu_v2_cold_s": 2.6823, "vram_mb": 364.1, "rel_err": 4.78e-6},
+    {"order": 10, "N": 581, "fact_1th_s": 55.708, "fact_8th_s": 13.346, "gpu_v2_warm_s": 0.9300, "gpu_v2_cold_s": 3.0884, "vram_mb": 631.9, "rel_err": 9.61e-6},
+    {"order": 10, "N": 845, "fact_1th_s": null, "fact_8th_s": 27.888, "gpu_v2_warm_s": 2.0860, "gpu_v2_cold_s": 4.3161, "vram_mb": 1251.7, "rel_err": 5.34e-6},
+    {"order": 10, "N": 1142, "fact_1th_s": null, "fact_8th_s": 45.384, "gpu_v2_warm_s": 3.8020, "gpu_v2_cold_s": 5.9324, "vram_mb": 2185.1, "rel_err": 7.62e-6}
+  ],
+  "stereo_2d": [
+    {"order": 6, "N": 183, "npts": 4351, "fact_8th_s": 8.11, "cpu_hoist_8th_s": 1.91, "gpu_v2_warm_s": 0.4243, "gpu_v2_cold_s": 2.5642, "rel_err": 8.79e-6},
+    {"order": 6, "N": 581, "npts": 4351, "fact_8th_s": 36.72, "cpu_hoist_8th_s": 8.60, "gpu_v2_warm_s": 0.9436, "gpu_v2_cold_s": null, "rel_err": 1.259e-5}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "profile_id": "rtx-a500-i7-13700h-resident-refined-20261004",
+  "minimum_matrix_order": 2667,
+  "calibrated_hardware": "RTX A500 Laptop 4 GiB; Intel i7-13700H; OpenBLAS 20 threads; native/OpenMP 1",
+  "policy": "Conservative lowest demonstrated beneficial matrix order; memory preflight and native workspace guards also apply",
+  "paired_cases": [
+    {"material": "Ti", "matrix_order": 2667, "cpu_wall_s": 2.71, "gpu_wall_s": 1.60},
+    {"material": "Pt", "matrix_order": 3483, "cpu_wall_s": 5.01, "gpu_wall_s": 1.90},
+    {"material": "Rh", "matrix_order": 3807, "cpu_wall_s": 6.21, "gpu_wall_s": 1.80}
+  ],
+  "evidence": "benchmarks/raw/2026-10-04-auto-calibration.json; resident-final-materials.json; prior ten-system controls",
+  "limits": "One matched pair per boundary case, workstation policy rather than a universal optimal crossover; other hardware and thread budgets may need recalibration"
+}

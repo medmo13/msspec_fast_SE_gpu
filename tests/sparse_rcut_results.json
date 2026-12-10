@@ -1,0 +1,816 @@
+{
+  "timestamp": "2026-12-10 18:46:53",
+  "part_a_parity": [
+    {
+      "case": "cu50_rcut100_ra3",
+      "natoms": 50,
+      "npts": 141,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 5.742868792682437e-06,
+      "gpu_vs_fact_l2": 3.0874765385228462e-06,
+      "cpu_vs_fact_max": 5.742868792682437e-06,
+      "cpu_vs_fact_l2": 2.2870496320146515e-06,
+      "gpu_vs_cpu_max": 5.742868792682437e-06,
+      "gpu_info": {
+        "device": "NVIDIA RTX A500 Laptop GPU",
+        "vram_mb": 13.5,
+        "free_mb": 3861.3,
+        "modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "low_vram_2buf": false,
+        "is_sparse_tag": true,
+        "gpu_bonds_ms": 7.16
+      },
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 3,
+        "nlam": 10,
+        "k": 169,
+        "n_edges": 2450,
+        "nui": 342,
+        "nuo": 342,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    },
+    {
+      "case": "cu50_rcut100_ra1",
+      "natoms": 50,
+      "npts": 141,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 6.210138672402766e-06,
+      "gpu_vs_fact_l2": 1.3655595161624738e-06,
+      "cpu_vs_fact_max": 6.210138672402766e-06,
+      "cpu_vs_fact_l2": 1.757411964224797e-06,
+      "gpu_vs_cpu_max": 6.2101386722303995e-06,
+      "gpu_info": {
+        "device": "NVIDIA RTX A500 Laptop GPU",
+        "vram_mb": 4.6,
+        "free_mb": 3861.3,
+        "modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "low_vram_2buf": false,
+        "is_sparse_tag": true,
+        "gpu_bonds_ms": 4.92
+      },
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 1,
+        "nlam": 3,
+        "k": 169,
+        "n_edges": 2450,
+        "nui": 342,
+        "nuo": 342,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    },
+    {
+      "case": "cu50_disordered_rcut100",
+      "natoms": 50,
+      "npts": 71,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 6.499034893324842e-06,
+      "gpu_vs_fact_l2": 1.7754840979305563e-06,
+      "cpu_vs_fact_max": 6.499034893505226e-07,
+      "cpu_vs_fact_l2": 6.174516211218262e-07,
+      "gpu_vs_cpu_max": 6.499034893324842e-06,
+      "gpu_info": {
+        "device": "NVIDIA RTX A500 Laptop GPU",
+        "vram_mb": 70.6,
+        "free_mb": 3861.3,
+        "modes": "W-cached outgoing fallback + direct incoming [sparse]",
+        "low_vram_2buf": false,
+        "is_sparse_tag": true,
+        "gpu_bonds_ms": 31.71
+      },
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 3,
+        "nlam": 10,
+        "k": 169,
+        "n_edges": 2450,
+        "nui": 2450,
+        "nuo": 2450,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    },
+    {
+      "case": "mgo50_rcut100_ra4",
+      "natoms": 76,
+      "npts": 71,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 2.323733216903662e-06,
+      "gpu_vs_fact_l2": 1.7602331753644716e-06,
+      "cpu_vs_fact_max": 2.323733216903662e-06,
+      "cpu_vs_fact_l2": 1.916325821577864e-06,
+      "gpu_vs_cpu_max": 2.323733216903662e-06,
+      "gpu_info": {
+        "device": "NVIDIA RTX A500 Laptop GPU",
+        "vram_mb": 35.4,
+        "free_mb": 3861.3,
+        "modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "low_vram_2buf": false,
+        "is_sparse_tag": true,
+        "gpu_bonds_ms": 8.73
+      },
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 4,
+        "nlam": 15,
+        "k": 100,
+        "n_edges": 5700,
+        "nui": 926,
+        "nuo": 926,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    },
+    {
+      "case": "cu183_rcut100_polar",
+      "natoms": 183,
+      "npts": 141,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 5.302733028637681e-06,
+      "gpu_vs_fact_l2": 3.319357892855426e-06,
+      "cpu_vs_fact_max": 5.302733028637681e-06,
+      "cpu_vs_fact_l2": 2.8578176700398897e-06,
+      "gpu_vs_cpu_max": 5.302733028519937e-06,
+      "gpu_info": {
+        "device": "NVIDIA RTX A500 Laptop GPU",
+        "vram_mb": 88.8,
+        "free_mb": 3861.3,
+        "modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "low_vram_2buf": false,
+        "is_sparse_tag": true,
+        "gpu_bonds_ms": 17.8
+      },
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 3,
+        "nlam": 10,
+        "k": 169,
+        "n_edges": 33306,
+        "nui": 1388,
+        "nuo": 1388,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    },
+    {
+      "case": "cu183_rcut100_stereo",
+      "natoms": 183,
+      "npts": 661,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 6.386511687358227e-06,
+      "gpu_vs_fact_l2": 4.565123666275581e-06,
+      "cpu_vs_fact_max": 6.386511687358227e-06,
+      "cpu_vs_fact_l2": 4.3741615878118405e-06,
+      "gpu_vs_cpu_max": 6.386511687216418e-06,
+      "gpu_info": {
+        "device": "NVIDIA RTX A500 Laptop GPU",
+        "vram_mb": 88.8,
+        "free_mb": 3861.3,
+        "modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "low_vram_2buf": false,
+        "is_sparse_tag": true,
+        "gpu_bonds_ms": 17.86
+      },
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 3,
+        "nlam": 10,
+        "k": 169,
+        "n_edges": 33306,
+        "nui": 1388,
+        "nuo": 1388,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    },
+    {
+      "case": "cu50_rcut100_order_amp",
+      "natoms": 50,
+      "npts": 36,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 6.838822628303152e-06,
+      "gpu_vs_fact_l2": 4.0419962342291505e-06,
+      "cpu_vs_fact_max": 6.838822628303152e-06,
+      "cpu_vs_fact_l2": 4.048573937900549e-06,
+      "gpu_vs_cpu_max": 6.838775859317871e-07,
+      "gpu_info": {
+        "device": "NVIDIA RTX A500 Laptop GPU",
+        "vram_mb": 18.2,
+        "free_mb": 3861.3,
+        "modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "low_vram_2buf": false,
+        "is_sparse_tag": true,
+        "gpu_bonds_ms": 8.96
+      },
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 3,
+        "nlam": 10,
+        "k": 169,
+        "n_edges": 2450,
+        "nui": 342,
+        "nuo": 342,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    },
+    {
+      "case": "cu50_rcut1_zero_edges",
+      "natoms": 50,
+      "npts": 141,
+      "rcut": 1.0,
+      "gpu_vs_fact_max": 2.8379743674183517e-06,
+      "gpu_vs_fact_l2": 1.0261217711599773e-06,
+      "cpu_vs_fact_max": 2.8379743674183517e-06,
+      "cpu_vs_fact_l2": 1.0261217711599773e-06,
+      "gpu_vs_cpu_max": 0.0,
+      "gpu_info": null,
+      "sparse_info": null,
+      "status": "PASS"
+    },
+    {
+      "case": "cu183_rcut8_low_vram_2buf",
+      "natoms": 183,
+      "npts": 141,
+      "rcut": 8.0,
+      "vram_3buf_mb": 27.5,
+      "vram_2buf_mb": 24.6,
+      "maxgb_used": 0.026065768,
+      "gpu_2buf_vs_3buf_max": 1.8774547721685272e-06,
+      "status": "PASS"
+    },
+    {
+      "case": "cu581_rcut100_low_vram_2buf",
+      "natoms": 581,
+      "npts": 141,
+      "rcut": 100.0,
+      "vram_3buf_mb": 635.5,
+      "vram_2buf_mb": 545.2,
+      "maxgb_used": 0.590321656,
+      "gpu_2buf_vs_fact_max": 7.483984273619212e-06,
+      "gpu_2buf_vs_fact_l2": 5.425144639405062e-06,
+      "status": "PASS"
+    },
+    {
+      "case": "cu50_rcut100_gpu_fallback",
+      "natoms": 50,
+      "npts": 141,
+      "rcut": 100.0,
+      "gpu_vs_fact_max": 5.742868792682437e-06,
+      "gpu_vs_fact_l2": 2.2870496320146515e-06,
+      "cpu_vs_fact_max": 5.742868792682437e-06,
+      "cpu_vs_fact_l2": 2.2870496320146515e-06,
+      "gpu_vs_cpu_max": 0.0,
+      "gpu_info": null,
+      "sparse_info": {
+        "rcut": 100.0,
+        "no": 3,
+        "nlam": 10,
+        "k": 169,
+        "n_edges": 2450,
+        "nui": 342,
+        "nuo": 342,
+        "bond_mode": "stored"
+      },
+      "status": "PASS"
+    }
+  ],
+  "part_b_convergence_cu581": {
+    "natoms": 581,
+    "npts": 141,
+    "order": 6,
+    "ra_cutoff": 3,
+    "dense_fact_cold_s": 11.474636793136597,
+    "dense_cpu_warm_s": 6.459270477294922,
+    "dense_cpu_rss_mb": 918.484375,
+    "dense_gpu_cold_s": 3.1245534420013428,
+    "dense_gpu_warm_s": 0.8163213729858398,
+    "dense_gpu_vram_mb": 635.0,
+    "sweep": [
+      {
+        "rcut_A": 6.0,
+        "n_edges": 30968,
+        "avg_degree_Z": 53.30120481927711,
+        "nui": 78,
+        "max_rel_err_vs_dense": 0.9908375825732931,
+        "l2_rel_err_vs_dense": 0.9896733803476255,
+        "gpu_vs_cpu_max": 2.7227183620304704e-06,
+        "cpu_cold_s": 0.4956691265106201,
+        "cpu_warm_s": 0.7374579906463623,
+        "cpu_stage_warm": {
+          "t_geom": 0.0066,
+          "t_bond": 0.0009,
+          "t_s1": 0.0002,
+          "t_recur": 0.4588
+        },
+        "cpu_rss_mb": 280.32421875,
+        "gpu_cold_s": 2.546931028366089,
+        "gpu_warm_s": 0.23261642456054688,
+        "gpu_stage_warm": {
+          "t_geom": 0.0083,
+          "t_bond": 0.0056,
+          "t_s1": 0.0004,
+          "t_recur": 0.0317
+        },
+        "gpu_vram_mb": 54.2,
+        "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "gpu_rss_mb": 318.203125
+      },
+      {
+        "rcut_A": 8.0,
+        "n_edges": 60494,
+        "avg_degree_Z": 104.12048192771084,
+        "nui": 176,
+        "max_rel_err_vs_dense": 0.9753600544834055,
+        "l2_rel_err_vs_dense": 0.9735404711842124,
+        "gpu_vs_cpu_max": 8.95944953139991e-06,
+        "cpu_cold_s": 1.1556131839752197,
+        "cpu_warm_s": 0.8845486640930176,
+        "cpu_stage_warm": {
+          "t_geom": 0.0081,
+          "t_bond": 0.0015,
+          "t_s1": 0.0002,
+          "t_recur": 0.6565
+        },
+        "cpu_rss_mb": 308.17578125,
+        "gpu_cold_s": 2.7354440689086914,
+        "gpu_warm_s": 0.42233896255493164,
+        "gpu_stage_warm": {
+          "t_geom": 0.0134,
+          "t_bond": 0.0119,
+          "t_s1": 0.0002,
+          "t_recur": 0.0631
+        },
+        "gpu_vram_mb": 100.2,
+        "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "gpu_rss_mb": 321.5625
+      },
+      {
+        "rcut_A": 10.0,
+        "n_edges": 105646,
+        "avg_degree_Z": 181.83476764199656,
+        "nui": 368,
+        "max_rel_err_vs_dense": 0.8920674756022112,
+        "l2_rel_err_vs_dense": 0.9215234643345688,
+        "gpu_vs_cpu_max": 2.1143571192163276e-06,
+        "cpu_cold_s": 2.112136125564575,
+        "cpu_warm_s": 1.9669127464294434,
+        "cpu_stage_warm": {
+          "t_geom": 0.0212,
+          "t_bond": 0.0045,
+          "t_s1": 0.0006,
+          "t_recur": 1.7433
+        },
+        "cpu_rss_mb": 410.171875,
+        "gpu_cold_s": 2.813418388366699,
+        "gpu_warm_s": 0.3917050361633301,
+        "gpu_stage_warm": {
+          "t_geom": 0.0207,
+          "t_bond": 0.0191,
+          "t_s1": 0.0003,
+          "t_recur": 0.0994
+        },
+        "gpu_vram_mb": 171.7,
+        "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "gpu_rss_mb": 328.37890625
+      },
+      {
+        "rcut_A": 12.0,
+        "n_edges": 151002,
+        "avg_degree_Z": 259.9001721170396,
+        "nui": 626,
+        "max_rel_err_vs_dense": 0.7614986429041851,
+        "l2_rel_err_vs_dense": 0.7965779845969684,
+        "gpu_vs_cpu_max": 7.84172266967351e-06,
+        "cpu_cold_s": 2.588897943496704,
+        "cpu_warm_s": 2.5218915939331055,
+        "cpu_stage_warm": {
+          "t_geom": 0.0179,
+          "t_bond": 0.0066,
+          "t_s1": 0.0002,
+          "t_recur": 2.2642
+        },
+        "cpu_rss_mb": 510.203125,
+        "gpu_cold_s": 2.590010404586792,
+        "gpu_warm_s": 0.4100465774536133,
+        "gpu_stage_warm": {
+          "t_geom": 0.0274,
+          "t_bond": 0.0256,
+          "t_s1": 0.0005,
+          "t_recur": 0.1398
+        },
+        "gpu_vram_mb": 245.3,
+        "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "gpu_rss_mb": 326.4296875
+      },
+      {
+        "rcut_A": 15.0,
+        "n_edges": 218052,
+        "avg_degree_Z": 375.30464716006884,
+        "nui": 1204,
+        "max_rel_err_vs_dense": 0.5527296585307442,
+        "l2_rel_err_vs_dense": 0.5623034753594478,
+        "gpu_vs_cpu_max": 1.4866940879625303e-06,
+        "cpu_cold_s": 3.399435520172119,
+        "cpu_warm_s": 3.340283155441284,
+        "cpu_stage_warm": {
+          "t_geom": 0.0265,
+          "t_bond": 0.0111,
+          "t_s1": 0.0003,
+          "t_recur": 3.1048
+        },
+        "cpu_rss_mb": 653.015625,
+        "gpu_cold_s": 0.803541898727417,
+        "gpu_warm_s": 0.4968383312225342,
+        "gpu_stage_warm": {
+          "t_geom": 0.0334,
+          "t_bond": 0.0367,
+          "t_s1": 0.0008,
+          "t_recur": 0.2005
+        },
+        "gpu_vram_mb": 359.5,
+        "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "gpu_rss_mb": 327.8828125
+      },
+      {
+        "rcut_A": 20.0,
+        "n_edges": 302264,
+        "avg_degree_Z": 520.2478485370052,
+        "nui": 2680,
+        "max_rel_err_vs_dense": 0.06490111162113082,
+        "l2_rel_err_vs_dense": 0.0628164667476081,
+        "gpu_vs_cpu_max": 2.6093582023431946e-06,
+        "cpu_cold_s": 5.3372063636779785,
+        "cpu_warm_s": 4.841942071914673,
+        "cpu_stage_warm": {
+          "t_geom": 0.0611,
+          "t_bond": 0.0455,
+          "t_s1": 0.0013,
+          "t_recur": 4.5289
+        },
+        "cpu_rss_mb": 803.63671875,
+        "gpu_cold_s": 2.8325271606445312,
+        "gpu_warm_s": 0.5855669975280762,
+        "gpu_stage_warm": {
+          "t_geom": 0.0327,
+          "t_bond": 0.0516,
+          "t_s1": 0.0005,
+          "t_recur": 0.2708
+        },
+        "gpu_vram_mb": 523.2,
+        "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+        "gpu_rss_mb": 331.234375
+      }
+    ]
+  },
+  "part_c_large_clusters": [
+    {
+      "planes": 11,
+      "emitter_plane": 10,
+      "natoms": 1142,
+      "rcut_A": 8.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 134158,
+      "avg_degree_Z": 117.47635726795096,
+      "nui": 176,
+      "gpu_vs_cpu_max": 1.8060191005179602e-06,
+      "gpu_vs_cpu_l2": 1.8871914757931902e-06,
+      "cpu_wall_s": 1.9336979260006046,
+      "cpu_stage": {
+        "t_geom": 0.0206,
+        "t_bond": 0.0027,
+        "t_s1": 0.0006,
+        "t_recur": 1.5875
+      },
+      "cpu_rss_mb": 297.91015625,
+      "gpu_cold_s": 0.8085849050003162,
+      "gpu_warm_s": 0.42514537399983965,
+      "gpu_stage_cold": {
+        "t_geom": 0.0222,
+        "t_bond": 0.3179,
+        "t_s1": 0.0007,
+        "t_recur": 0.1322
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.0154,
+        "t_bond": 0.0108,
+        "t_s1": 0.0002,
+        "t_recur": 0.1239
+      },
+      "gpu_vram_mb": 211.4,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": false,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+      "gpu_bonds_ms": 1.87,
+      "gpu_rss_mb": 246.36328125,
+      "speedup_gpu_warm_vs_cpu": 4.548321690079907
+    },
+    {
+      "planes": 11,
+      "emitter_plane": 10,
+      "natoms": 1142,
+      "rcut_A": 10.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 245502,
+      "avg_degree_Z": 214.9754816112084,
+      "nui": 368,
+      "gpu_vs_cpu_max": 4.752829121557287e-06,
+      "gpu_vs_cpu_l2": 3.547618305963554e-06,
+      "cpu_wall_s": 3.9016003260003345,
+      "cpu_stage": {
+        "t_geom": 0.0319,
+        "t_bond": 0.005,
+        "t_s1": 0.0007,
+        "t_recur": 3.5325
+      },
+      "cpu_rss_mb": 495.796875,
+      "gpu_cold_s": 0.8866568539997388,
+      "gpu_warm_s": 0.48824295299709775,
+      "gpu_stage_cold": {
+        "t_geom": 0.0295,
+        "t_bond": 0.2979,
+        "t_s1": 0.0006,
+        "t_recur": 0.24
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.0306,
+        "t_bond": 0.0199,
+        "t_s1": 0.0004,
+        "t_recur": 0.2286
+      },
+      "gpu_vram_mb": 380.0,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": false,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+      "gpu_bonds_ms": 3.37,
+      "gpu_rss_mb": 251.83984375,
+      "speedup_gpu_warm_vs_cpu": 7.991104228028718
+    },
+    {
+      "planes": 11,
+      "emitter_plane": 10,
+      "natoms": 1142,
+      "rcut_A": 12.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 367612,
+      "avg_degree_Z": 321.90192644483363,
+      "nui": 626,
+      "gpu_vs_cpu_max": 1.8568929724117231e-06,
+      "gpu_vs_cpu_l2": 1.5771724667867615e-06,
+      "cpu_wall_s": 5.244927266998275,
+      "cpu_stage": {
+        "t_geom": 0.0394,
+        "t_bond": 0.0072,
+        "t_s1": 0.0008,
+        "t_recur": 4.9693
+      },
+      "cpu_rss_mb": 715.97265625,
+      "gpu_cold_s": 1.0271348399983253,
+      "gpu_warm_s": 0.8136540099985723,
+      "gpu_stage_cold": {
+        "t_geom": 0.0387,
+        "t_bond": 0.3272,
+        "t_s1": 0.0007,
+        "t_recur": 0.356
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.0489,
+        "t_bond": 0.0412,
+        "t_s1": 0.0005,
+        "t_recur": 0.3448
+      },
+      "gpu_vram_mb": 566.1,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": false,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+      "gpu_bonds_ms": 5.91,
+      "gpu_rss_mb": 262.921875,
+      "speedup_gpu_warm_vs_cpu": 6.446139516976605
+    },
+    {
+      "planes": 18,
+      "emitter_plane": 17,
+      "natoms": 5377,
+      "rcut_A": 8.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 752066,
+      "avg_degree_Z": 139.8672122001116,
+      "nui": 176,
+      "gpu_vs_cpu_max": 2.3298256514577642e-06,
+      "gpu_vs_cpu_l2": 2.324585193138512e-06,
+      "cpu_wall_s": 6.503486128000077,
+      "cpu_stage": {
+        "t_geom": 0.0875,
+        "t_bond": 0.0045,
+        "t_s1": 0.0013,
+        "t_recur": 4.7028
+      },
+      "cpu_rss_mb": 1226.578125,
+      "gpu_cold_s": 4.336529320000409,
+      "gpu_warm_s": 2.415874045000237,
+      "gpu_stage_cold": {
+        "t_geom": 0.0913,
+        "t_bond": 2.3066,
+        "t_s1": 0.0007,
+        "t_recur": 0.6949
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.0773,
+        "t_bond": 0.0651,
+        "t_s1": 0.0007,
+        "t_recur": 0.6805
+      },
+      "gpu_vram_mb": 1153.5,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": false,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+      "gpu_bonds_ms": 1.87,
+      "gpu_rss_mb": 461.71484375,
+      "speedup_gpu_warm_vs_cpu": 2.6919806276570344
+    },
+    {
+      "planes": 18,
+      "emitter_plane": 17,
+      "natoms": 5377,
+      "rcut_A": 10.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 1465762,
+      "avg_degree_Z": 272.5984749860517,
+      "nui": 368,
+      "gpu_vs_cpu_max": 4.1350165611136425e-07,
+      "gpu_vs_cpu_l2": 5.660328489199686e-07,
+      "cpu_wall_s": 13.526212131000648,
+      "cpu_stage": {
+        "t_geom": 0.1321,
+        "t_bond": 0.0052,
+        "t_s1": 0.001,
+        "t_recur": 11.9628
+      },
+      "cpu_rss_mb": 2265.18359375,
+      "gpu_cold_s": 3.8027454630027933,
+      "gpu_warm_s": 3.4548722459985584,
+      "gpu_stage_cold": {
+        "t_geom": 0.179,
+        "t_bond": 0.5685,
+        "t_s1": 0.0021,
+        "t_recur": 1.3644
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.1985,
+        "t_bond": 0.1714,
+        "t_s1": 0.0006,
+        "t_recur": 1.3471
+      },
+      "gpu_vram_mb": 2205.0,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": false,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+      "gpu_bonds_ms": 3.38,
+      "gpu_rss_mb": 477.7578125,
+      "speedup_gpu_warm_vs_cpu": 3.915112099055686
+    },
+    {
+      "planes": 18,
+      "emitter_plane": 17,
+      "natoms": 5377,
+      "rcut_A": 12.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 2334818,
+      "avg_degree_Z": 434.2231727729217,
+      "nui": 626,
+      "gpu_vs_cpu_max": 4.387908678860538e-06,
+      "gpu_vs_cpu_l2": 2.0725630849274746e-06,
+      "cpu_wall_s": 26.862267755001085,
+      "cpu_stage": {
+        "t_geom": 0.2564,
+        "t_bond": 0.014,
+        "t_s1": 0.002,
+        "t_recur": 25.1101
+      },
+      "cpu_rss_mb": 3535.49609375,
+      "gpu_cold_s": 6.67966196999987,
+      "gpu_warm_s": 4.164180125000712,
+      "gpu_stage_cold": {
+        "t_geom": 0.2808,
+        "t_bond": 2.4955,
+        "t_s1": 0.0012,
+        "t_recur": 2.1763
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.1846,
+        "t_bond": 0.1355,
+        "t_s1": 0.0006,
+        "t_recur": 2.1578
+      },
+      "gpu_vram_mb": 3486.4,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": false,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+      "gpu_bonds_ms": 5.92,
+      "gpu_rss_mb": 537.23828125,
+      "speedup_gpu_warm_vs_cpu": 6.450793901475742
+    },
+    {
+      "planes": 22,
+      "emitter_plane": 21,
+      "natoms": 10111,
+      "rcut_A": 8.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 1482170,
+      "avg_degree_Z": 146.58985263574326,
+      "nui": 176,
+      "gpu_vs_cpu_max": 1.730540932542124e-06,
+      "gpu_vs_cpu_l2": 1.9042146367004199e-06,
+      "cpu_wall_s": 9.038852931000292,
+      "cpu_stage": {
+        "t_geom": 0.1433,
+        "t_bond": 0.0067,
+        "t_s1": 0.0021,
+        "t_recur": 6.2514
+      },
+      "cpu_rss_mb": 2318.8984375,
+      "gpu_cold_s": 6.912090066998644,
+      "gpu_warm_s": 4.985514578002039,
+      "gpu_stage_cold": {
+        "t_geom": 0.1529,
+        "t_bond": 2.4467,
+        "t_s1": 0.0022,
+        "t_recur": 1.3449
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.1807,
+        "t_bond": 0.2056,
+        "t_s1": 0.0019,
+        "t_recur": 1.3465
+      },
+      "gpu_vram_mb": 2264.1,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": false,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [sparse]",
+      "gpu_bonds_ms": 2.46,
+      "gpu_rss_mb": 713.1796875,
+      "speedup_gpu_warm_vs_cpu": 1.8130230670436913
+    },
+    {
+      "planes": 22,
+      "emitter_plane": 21,
+      "natoms": 10111,
+      "rcut_A": 10.0,
+      "order": 6,
+      "ra_cutoff": 3,
+      "npts": 141,
+      "n_edges": 2932618,
+      "avg_degree_Z": 290.042330135496,
+      "nui": 368,
+      "gpu_vs_cpu_max": 8.716116099451233e-07,
+      "gpu_vs_cpu_l2": 9.831801821661678e-07,
+      "cpu_wall_s": 21.775858107001113,
+      "cpu_stage": {
+        "t_geom": 0.2903,
+        "t_bond": 0.0111,
+        "t_s1": 0.002,
+        "t_recur": 18.497
+      },
+      "cpu_rss_mb": 4383.53125,
+      "gpu_cold_s": 10.173326610001823,
+      "gpu_warm_s": 6.608648334000463,
+      "gpu_stage_cold": {
+        "t_geom": 0.3001,
+        "t_bond": 3.6314,
+        "t_s1": 0.0085,
+        "t_recur": 2.9959
+      },
+      "gpu_stage_warm": {
+        "t_geom": 0.2582,
+        "t_bond": 0.4378,
+        "t_s1": 0.0004,
+        "t_recur": 3.0078
+      },
+      "gpu_vram_mb": 3074.7,
+      "gpu_free_mb": 3859.2,
+      "gpu_low_vram_2buf": true,
+      "gpu_modes": "bond-grouped outgoing + jblock incoming [2-buf low-VRAM] [sparse]",
+      "gpu_bonds_ms": 6.31,
+      "gpu_rss_mb": 748.27734375,
+      "speedup_gpu_warm_vs_cpu": 3.295054753476248
+    }
+  ]
+}

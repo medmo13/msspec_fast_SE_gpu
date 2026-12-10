@@ -1,0 +1,10 @@
+work/
+build/
+.verify_tmp/
+*.so
+*.o
+*.mod
+__pycache__/
+*.pyc
+*.egg-info/
+*.bak
