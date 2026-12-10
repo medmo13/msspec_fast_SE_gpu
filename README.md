@@ -24,20 +24,40 @@ Build the Fortran extensions first (see `code/BUILD_SE.md`), or use the portable
 
 To specify a non-default Python interpreter/venv, set `PYTHON=/path/to/python ./install.sh --pip --test`.
 
-Then enable the factorised edge recursion in any standard MsSpec PED script:
+Then select any solver directly in Python via unambiguous `algorithm=` names — with **no environment variables required**:
 
-```bash
-export PYTHONPATH=$PWD/code/src
-export MSSPEC_EDGEDP=1
-export MSSPEC_EDGEDP_FACT=1
-export OMP_NUM_THREADS=8
-export OPENBLAS_NUM_THREADS=1
+```python
+from msspec.calculator import MSSPEC
+
+# Matrix inversion (dense LU):
+calc = MSSPEC(spectroscopy='PED', algorithm='inversion',     folder='./calc/Cu')  # auto CPU/GPU
+calc = MSSPEC(spectroscopy='PED', algorithm='inversion_cpu', folder='./calc/Cu')  # CPU dense LU
+calc = MSSPEC(spectroscopy='PED', algorithm='inversion_gpu', folder='./calc/Cu')  # GPU mixed-precision dense LU
+
+# Series expansion (default = full-cluster factorised with auto GPU -> CPU):
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion',                       folder='./calc/Cu')
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_enumeration',           folder='./calc/Cu')  # Original O(N^n) enumeration
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_unfactorised_cpu',      folder='./calc/Cu')  # Old O(n*N^3) triple-table DP
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_factorised_cpu',        folder='./calc/Cu')  # Full-cluster O(n*N^2*K) CPU
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_factorised_gpu',        folder='./calc/Cu')  # Full-cluster O(n*N^2*K) GPU
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_factorised_sparse_cpu', folder='./calc/Cu')  # Sparse O(n*N*Z*K) CPU (default bond_cutoff=10.0 A)
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_factorised_sparse_gpu', folder='./calc/Cu')  # Sparse O(n*N*Z*K) GPU (default bond_cutoff=10.0 A)
+
+# Auto GPU -> CPU dispatch & parameter overrides:
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_factorised',            folder='./calc/Cu')
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_factorised_sparse', bond_cutoff=12.0, gpu_memory_limit_mb=4096, folder='./calc/Cu')
+calc = MSSPEC(spectroscopy='PED', algorithm='expansion_factorised_cpu', nthreads=8, folder='./calc/Cu')
 ```
 
-Optional controls:
-- `MSSPEC_EDGEDP_MAXGB` (default `1.5`): memory budget in GB for storing distinct-bond factors (or the unfactorised triple table); if exceeded, factors are rebuilt per middle atom at each order instead of stored.
+You can also change `expansion_mode` (`'factorised'`, `'factorised_full'`, `'factorised_sparse'`, `'unfactorised'`, `'enumeration'`) or `bond_cutoff` (Å, or `0`/`None` for full-cluster all-pairs) after construction via `calc.calculation_parameters`, or inspect the chosen solver (`variant`, `backend`, `bond_cutoff`, `algorithm_requested`) via `calc.resources`.
+
+Environment-variable controls remain supported for shell scripts and batch jobs (`export PYTHONPATH=$PWD/code/src`):
+- `MSSPEC_EDGEDP=1` / `MSSPEC_EDGEDP_FACT=1`: select factorised edge recursion (`MSSPEC_EDGEDP=0` selects enumeration; `MSSPEC_EDGEDP=1`, `MSSPEC_EDGEDP_FACT=0` selects unfactorised triple-table DP).
+- `MSSPEC_EDGEDP_GPU=0|1`: force CPU or request GPU for factorised recursion (when `backend=None`).
+- `MSSPEC_EDGEDP_RCUT=<Å>`: sparse neighbor-graph bond distance cutoff for large clusters (`1K–10K+` atoms); `<= 0` keeps exact dense `N × N`.
+- `MSSPEC_EDGEDP_GPU_MAXGB=<GB>`: GPU VRAM cap (triggers 2-buffer low-VRAM mode before falling back cleanly to CPU).
+- `MSSPEC_EDGEDP_MAXGB` (default `1.5`): host memory budget in GB for storing distinct-bond factors (or the unfactorised triple table); if exceeded, factors are rebuilt per middle atom at each order instead of stored.
 - `MSSPEC_EDGEDP_STREAM=1`: force on-the-fly per-atom slab reconstruction without caching bond factors.
-- `MSSPEC_EDGEDP_FACT=0` (with `MSSPEC_EDGEDP=1`): select the unfactorised triple-table recursion.
 - `MSSPEC_EDGEDP_ORDER_AMP=/path/to/out.oamp`: write bare unfiltered per-order complex detector amplitudes ($k = 0 \dots n$) computed in double precision in a single factorised pass (without altering the standard solver output).
 
 High-order support and linear series renormalisation:

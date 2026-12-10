@@ -37,6 +37,7 @@ import ase
 import numpy as np
 from terminaltables import AsciiTable
 
+from msspec.expansion_backend import normalize_expansion_mode
 from msspec.misc import get_level_from_electron_configuration
 from msspec.misc import LOGGER
 from msspec.misc import UREG
@@ -774,8 +775,8 @@ class GlobalParameters(BaseParameters):
                       default='expansion', doc="""
                       You can choose the algorithm used for the computation of the scattering path operator.
 
-                        - '**inversion**', for the classical matrix inversion method
-                        - '**expansion**', for the Rehr-Albers series expansion
+                        - '**inversion**', for the classical dense LU matrix inversion method (PED constructor also accepts '**inversion_cpu**', '**inversion_gpu**')
+                        - '**expansion**', for the Rehr-Albers series expansion (PED constructor also accepts explicit family-prefixed shorthands '**expansion_enumeration**', '**expansion_unfactorised_cpu**', '**expansion_factorised_cpu**', '**expansion_factorised_gpu**', '**expansion_factorised_sparse_cpu**', '**expansion_factorised_sparse_gpu**', '**expansion_factorised**', and '**expansion_factorised_sparse**')
                         - '**correlation**', for the correlation-expansion algorithm
                         - '**power**', for the power method approximation scheme (only for spectroscopy='EIG')
 
@@ -1565,6 +1566,30 @@ class CalculationParameters(BaseParameters):
                 of by the imaginery part othe potential.
 
             """),
+            Parameter('expansion_mode', types=(type(None), str),
+                      allowed_values=(None, 'factorised', 'factorized',
+                                      'factorised_full', 'factorized_full',
+                                      'full', 'all_pairs',
+                                      'factorised_sparse', 'factorized_sparse',
+                                      'sparse', 'unfactorised', 'unfactorized',
+                                      'triple_table', 'edgedp', 'edge_dp',
+                                      'enumeration', 'path_enumeration'),
+                      default=None, doc="""
+            Solver engine / variant mode for ``algorithm='expansion'`` (PED):
+
+                - ``'factorised'``: O(N^2 K) / O(N Z K) factorised edge recursion
+                  (CPU or GPU; default when unset and no legacy env override is set).
+                - ``'factorised_full'``: force full-cluster O(N^2 K) factorised edge recursion.
+                - ``'factorised_sparse'``: sparse O(N Z K) factorised edge recursion
+                  (defaults to ``bond_cutoff=10.0`` Angstroms if ``bond_cutoff`` is unset).
+                - ``'unfactorised'`` (alias ``'edgedp'``): O(N^3) triple-table edge-state DP (CPU).
+                - ``'enumeration'``: legacy recursive path enumeration (CPU)."""),
+            Parameter('bond_cutoff', types=(type(None), int, float),
+                      unit=UREG.angstroms, default=None, doc="""
+            Sparse neighbor-graph bond distance cutoff in Angstroms for
+            ``algorithm='expansion'`` with ``expansion_mode='factorised'``.
+            ``None`` preserves env settings; ``0`` forces dense N x N; values
+            > 0 keep legs |R_b - R_a| <= bond_cutoff for orders k >= 2."""),
 
         )
         BaseParameters.__init__(self)
@@ -1776,6 +1801,26 @@ class CalculationParameters(BaseParameters):
                 self.spec_parameters.calc_ilpm = 0
                 self.spec_parameters.calc_xlpm0 = float(p.value)
         LOGGER.info('Mean free path set to: %s', str(p.value))
+
+    def bind_expansion_mode(self, p):
+        if p.value is None:
+            LOGGER.info('Expansion mode unset (auto / fast factorised default)')
+            return
+        canonical = normalize_expansion_mode(p.value)
+        LOGGER.info("Expansion mode set to '%s'", canonical)
+        if canonical != p.value:
+            return canonical
+
+    def bind_bond_cutoff(self, p):
+        if p.value is None:
+            LOGGER.info('Sparse bond cutoff unset (inherit dense / env)')
+            return
+        if p.value < 0:
+            raise ValueError('bond_cutoff must be non-negative (>= 0)')
+        if p.value == 0:
+            LOGGER.info('Sparse bond cutoff disabled (dense all-to-all graph)')
+        else:
+            LOGGER.info('Sparse bond cutoff set to %s', p.value * p.unit)
 
 
 class PEDParameters(BaseParameters):

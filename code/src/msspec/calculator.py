@@ -68,6 +68,14 @@ from terminaltables.ascii_table import AsciiTable
 
 from msspec import iodata
 from msspec._blas import openblas_threads
+from msspec.expansion_backend import (
+    DEFAULT_SPARSE_BOND_CUTOFF,
+    describe_expansion_variant,
+    select_expansion_backend,
+    expansion_environment,
+    normalize_expansion_mode,
+    resolve_ped_algorithm,
+)
 from msspec.inversion_backend import (select_backend, backend_environment,
     serialized_native, GPUBackendError)
 from msspec.calcio import CompCurveIO
@@ -121,9 +129,9 @@ class _MSCALCULATOR(Calculator):
 
     def __init__(self, spectroscopy='PED', algorithm='expansion',
                  polarization=None, dichroism=None, spinpol=False,
-                 folder='./calc', txt='-', nthreads=1, blas_threads=None,
+                 folder='./calc', txt='-', nthreads=None, blas_threads=None,
                  backend=None, gpu_precision='refined', gpu_memory_limit_mb=None,
-                 **kwargs):
+                 expansion_mode=None, bond_cutoff=None, **kwargs):
         stdout = sys.stdout
         if isinstance(txt, str) and txt != '-':
                 stdout = open(txt, 'w')
@@ -139,24 +147,48 @@ class _MSCALCULATOR(Calculator):
         # Init the upper class
         Calculator.__init__(self, **kwargs)
 
-        if isinstance(nthreads, bool) or not isinstance(nthreads, int) or nthreads < 1:
-            raise ValueError('nthreads must be a positive integer')
-        self.nthreads = nthreads
+        if nthreads is None:
+            self._nthreads_explicit = False
+            self.nthreads = 1
+        elif isinstance(nthreads, bool) or not isinstance(nthreads, int) or nthreads < 1:
+            raise ValueError('nthreads must be a positive integer or None')
+        else:
+            self._nthreads_explicit = True
+            self.nthreads = nthreads
         if (blas_threads is not None and
                 (isinstance(blas_threads, bool) or
                  not isinstance(blas_threads, int) or blas_threads < 1)):
             raise ValueError('blas_threads must be a positive integer or None')
         self.blas_threads = blas_threads
 
-        if backend not in (None, 'cpu', 'gpu', 'auto'):
-            raise ValueError("backend must be 'cpu', 'gpu' or 'auto'")
+        if spectroscopy == 'PED':
+            algorithm, alg_requested, backend, expansion_mode, bond_cutoff = resolve_ped_algorithm(
+                algorithm,
+                backend=backend,
+                expansion_mode=expansion_mode,
+                bond_cutoff=bond_cutoff,
+            )
+            self.algorithm_requested = alg_requested
+        else:
+            if backend not in (None, 'cpu', 'gpu', 'auto'):
+                raise ValueError("backend must be 'cpu', 'gpu' or 'auto'")
+            if expansion_mode is not None or bond_cutoff is not None:
+                raise ValueError(
+                    "expansion_mode and bond_cutoff are only supported for spectroscopy='PED'"
+                )
+            if algorithm not in ('expansion', 'inversion', 'correlation', 'power'):
+                raise ValueError(
+                    f"algorithm={algorithm!r} is only supported for spectroscopy='PED'"
+                )
+            self.algorithm_requested = algorithm
+
         if gpu_precision not in ('refined', 'fast'):
             raise ValueError("gpu_precision must be 'refined' or 'fast'")
         if gpu_memory_limit_mb is not None and (isinstance(gpu_memory_limit_mb, bool)
                 or not isinstance(gpu_memory_limit_mb, int) or gpu_memory_limit_mb < 1):
             raise ValueError('gpu_memory_limit_mb must be a positive integer or None')
-        if backend == 'gpu' and (spectroscopy != 'PED' or algorithm != 'inversion' or spinpol):
-            raise ValueError('GPU backend supports non-spin-polarized PED inversion only')
+        if backend == 'gpu' and (spectroscopy != 'PED' or algorithm not in ('inversion', 'expansion') or spinpol):
+            raise ValueError('GPU backend supports non-spin-polarized PED only')
         self.backend = backend
         self.gpu_precision = gpu_precision
         self.gpu_memory_limit_mb = gpu_memory_limit_mb
@@ -225,6 +257,11 @@ class _MSCALCULATOR(Calculator):
         self.global_parameters.dichroism = dichroism
         self.global_parameters.spinpol = spinpol
         self.global_parameters.folder = folder
+
+        if expansion_mode is not None:
+            self.calculation_parameters.set_parameter('expansion_mode', expansion_mode)
+        if bond_cutoff is not None:
+            self.calculation_parameters.set_parameter('bond_cutoff', bond_cutoff)
 
 
 
@@ -471,8 +508,10 @@ class _MSCALCULATOR(Calculator):
             t0 = time.time()
             inversion = (self.global_parameters.spectroscopy == 'PED' and
                          self.global_parameters.algorithm == 'inversion')
-            if self.backend == 'gpu' and not inversion:
-                raise ValueError('GPU backend supports PED inversion only')
+            expansion = (self.global_parameters.spectroscopy == 'PED' and
+                         self.global_parameters.algorithm == 'expansion')
+            if self.backend == 'gpu' and not (inversion or expansion):
+                raise ValueError('GPU backend supports non-spin-polarized PED only')
             if inversion:
                 order = max(sum(len(self.phagenio.tl[int(atom.get('proto_index')) - 1][ie])**2
                                 for atom in self.atoms) for ie in range(self.phagenio.ne))
@@ -489,11 +528,82 @@ class _MSCALCULATOR(Calculator):
                 module, selected, reason = select_backend(requested, order, nrhs,
                                                           self.gpu_memory_limit_mb)
                 self._inversion_extension = module
-                self.resources.update(backend_requested=requested, backend=selected,
+                self.resources.update(algorithm_requested=self.algorithm_requested,
+                    variant=f'inversion_{selected}',
+                    backend_requested=requested, backend=selected,
                     backend_reason=reason, backend_extension=module.__file__,
                     gpu_precision=precision if selected == 'gpu' else None,
                     matrix_order=order)
                 LOGGER.info('PED inversion backend=%s, n=%s: %s', selected, order, reason)
+            if expansion:
+                mode_param = normalize_expansion_mode(
+                    self.calculation_parameters.expansion_mode
+                )
+                rcut_param = self.calculation_parameters.bond_cutoff
+                exp_selected, exp_mode, exp_requested, exp_reason = select_expansion_backend(
+                    self.backend,
+                    mode_param,
+                    self.gpu_memory_limit_mb,
+                    spinpol=self.global_parameters.spinpol,
+                )
+                if rcut_param is not None and float(rcut_param) > 0.0 and exp_mode != 'factorised':
+                    raise ValueError("bond_cutoff requires expansion_mode='factorised'")
+                if mode_param == 'factorised_full':
+                    if rcut_param is not None and float(rcut_param) > 0.0:
+                        raise ValueError(
+                            "expansion_mode='factorised_full' cannot be combined with bond_cutoff > 0"
+                        )
+                    eff_rcut = None
+                    rcut_for_env = 0.0
+                elif mode_param == 'factorised_sparse':
+                    if rcut_param is not None and float(rcut_param) <= 0.0:
+                        raise ValueError(
+                            "expansion_mode='factorised_sparse' requires a positive bond_cutoff in Angstroms"
+                        )
+                    if rcut_param is not None:
+                        eff_rcut = float(rcut_param)
+                    else:
+                        env_rcut = os.environ.get('MSSPEC_EDGEDP_RCUT')
+                        env_val = None
+                        if env_rcut is not None:
+                            try:
+                                val = float(env_rcut)
+                                if val > 0.0:
+                                    env_val = val
+                            except ValueError:
+                                pass
+                        eff_rcut = env_val if env_val is not None else DEFAULT_SPARSE_BOND_CUTOFF
+                    rcut_for_env = eff_rcut
+                else:
+                    eff_rcut = None
+                    if rcut_param is not None:
+                        if float(rcut_param) > 0.0:
+                            eff_rcut = float(rcut_param)
+                    else:
+                        env_rcut = os.environ.get('MSSPEC_EDGEDP_RCUT')
+                        if env_rcut is not None:
+                            try:
+                                val = float(env_rcut)
+                                if val > 0.0:
+                                    eff_rcut = val
+                            except ValueError:
+                                pass
+                    rcut_for_env = rcut_param
+                variant = describe_expansion_variant(exp_mode, exp_selected, eff_rcut)
+                self.resources.update(
+                    algorithm_requested=self.algorithm_requested,
+                    variant=variant,
+                    backend_requested=exp_requested,
+                    backend=exp_selected,
+                    backend_reason=exp_reason,
+                    expansion_mode=exp_mode,
+                    bond_cutoff=eff_rcut,
+                    gpu_memory_limit_mb=self.gpu_memory_limit_mb,
+                )
+                LOGGER.info(
+                    'PED expansion variant=%s, mode=%s, backend=%s, bond_cutoff=%s: %s',
+                    variant, exp_mode, exp_selected, eff_rcut, exp_reason,
+                )
             # set/get the dimension values
             requirements = OrderedDict({
                'NATP_M'     : self.phagenio.nat,
@@ -558,10 +668,23 @@ class _MSCALCULATOR(Calculator):
 
             # cannot use this, unfortunately
             #do_spec(*requirements.values())
+            native_ctx = (
+                expansion_environment(
+                    exp_selected,
+                    exp_mode,
+                    bond_cutoff=rcut_for_env,
+                    gpu_memory_limit_mb=self.gpu_memory_limit_mb,
+                    nthreads=self.nthreads if self._nthreads_explicit else None,
+                )
+                if expansion
+                else backend_environment(
+                    selected if inversion else 'cpu',
+                    precision if inversion else 'refined',
+                )
+            )
             os.chdir(os.path.join(self.tmp_folder, 'output'))
             try:
-                with openblas_threads(self.blas_threads), backend_environment(
-                        selected if inversion else 'cpu', precision if inversion else 'refined'):
+                with openblas_threads(self.blas_threads), native_ctx:
                     do_spec(
                         requirements['NATP_M'],
                         requirements['NATCLU_M'],
@@ -781,15 +904,18 @@ class _PED(_MSCALCULATOR):
 
     """
     def __init__(self, algorithm='expansion', polarization=None, dichroism=None,
-                 spinpol=False, folder='./calc', txt='-', nthreads=1,
+                 spinpol=False, folder='./calc', txt='-', nthreads=None,
                  blas_threads=None, backend=None, gpu_precision='refined',
-                 gpu_memory_limit_mb=None):
+                 gpu_memory_limit_mb=None, expansion_mode=None,
+                 bond_cutoff=None):
         _MSCALCULATOR.__init__(self, spectroscopy='PED', algorithm=algorithm,
                               polarization=polarization, dichroism=dichroism,
                               spinpol=spinpol, folder=folder, txt=txt,
                               nthreads=nthreads, blas_threads=blas_threads,
                               backend=backend, gpu_precision=gpu_precision,
-                              gpu_memory_limit_mb=gpu_memory_limit_mb)
+                              gpu_memory_limit_mb=gpu_memory_limit_mb,
+                              expansion_mode=expansion_mode,
+                              bond_cutoff=bond_cutoff)
 
         self.iodata = iodata.Data('PED Simulation')
 
@@ -1255,8 +1381,28 @@ def MSSPEC(spectroscopy='PED', **kwargs):
     requests the native condition-guarded fast path. ``gpu_memory_limit_mb``
     is an optional positive integer preflight budget, not an allocation cap.
     Explicit GPU requests raise ``GPUBackendError`` if unavailable or if the
-    native solver falls back to CPU. Native calculations are serialized within
-    one process because Fortran units and configuration are process-wide.
+    native solver falls back to CPU.
+    PED series expansion also accepts unambiguous ``expansion_*`` presets in
+    ``algorithm=...`` for ``spectroscopy='PED'`` (while ``'inversion'``,
+    ``'inversion_cpu'``, and ``'inversion_gpu'`` select dense LU matrix
+    inversion):
+    ``'expansion_enumeration'`` (legacy path enumeration),
+    ``'expansion_unfactorised_cpu'`` / ``'expansion_unfactorised'``
+    (unfactorised O(N^3) triple-table DP), ``'expansion_factorised_cpu'``
+    (full-cluster O(N^2 K) CPU), ``'expansion_factorised_gpu'`` (full-cluster
+    O(N^2 K) GPU), ``'expansion_factorised_sparse_cpu'`` (sparse O(N Z K) CPU,
+    default ``bond_cutoff=10.0`` A), ``'expansion_factorised_sparse_gpu'``
+    (sparse O(N Z K) GPU, default ``bond_cutoff=10.0`` A), as well as
+    auto-dispatching ``'expansion'``, ``'expansion_factorised'``, and
+    ``'expansion_factorised_sparse'``. Parameter overrides
+    ``backend='cpu'|'gpu'|'auto'``,
+    ``expansion_mode='factorised'|'factorised_full'|'factorised_sparse'|'unfactorised'|'enumeration'``,
+    ``bond_cutoff`` (sparse neighbor cutoff in Angstroms, or ``0``/``None``
+    for full-cluster all-pairs), ``nthreads``, and ``gpu_memory_limit_mb`` are
+    also supported, and ``expansion_mode`` / ``bond_cutoff`` can be set on
+    ``calc.calculation_parameters``.
+    Native calculations are serialized within one process because Fortran units
+    and configuration are process-wide.
 
     :returns: A :py:class:`calculator._MSCALCULATOR` object.
     """
