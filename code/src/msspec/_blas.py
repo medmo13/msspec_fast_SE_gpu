@@ -5,7 +5,17 @@ import ctypes
 import ctypes.util
 
 
+_OPENBLAS_API_CACHE = None
+
+
 def _openblas_api():
+    global _OPENBLAS_API_CACHE
+    can_cache = (
+        getattr(ctypes.util.find_library, '__module__', '') == 'ctypes.util'
+        and getattr(ctypes.CDLL, '__module__', '') == 'ctypes'
+    )
+    if can_cache and _OPENBLAS_API_CACHE is not None:
+        return _OPENBLAS_API_CACHE
     library_name = ctypes.util.find_library("openblas")
     if library_name is None:
         raise RuntimeError(
@@ -21,7 +31,10 @@ def _openblas_api():
             "blas_threads requires OpenBLAS thread-control functions") from error
     get_num_threads.restype = ctypes.c_int
     set_num_threads.argtypes = [ctypes.c_int]
-    return library, get_num_threads, set_num_threads
+    api = (library, get_num_threads, set_num_threads)
+    if can_cache:
+        _OPENBLAS_API_CACHE = api
+    return api
 
 
 @contextmanager

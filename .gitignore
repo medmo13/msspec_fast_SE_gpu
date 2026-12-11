@@ -1,10 +1,15 @@
 work/
 build/
+**/build/
 .verify_tmp/
+_venv/
+_build_wx/
 *.so
 *.o
 *.mod
+*.a
 __pycache__/
 *.pyc
 *.egg-info/
 *.bak
+code/src/msspec/VERSION

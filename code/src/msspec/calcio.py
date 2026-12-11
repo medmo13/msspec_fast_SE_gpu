@@ -27,16 +27,50 @@ Module calcio
 
 """
 
+from collections import deque
 from datetime import datetime
+import io
+import os
 import re
 import numpy as np
+from scipy.spatial import cKDTree
 import ase
 from ase import Atom, Atoms
 from ase.data import chemical_symbols
-import os
 
 from msspec.misc import UREG, LOGGER
 from msspec.utils import get_atom_index
+
+_BOHR_TO_ANGSTROM = float((1.0 * UREG.a0).to('angstrom').magnitude)
+_TL_ATOM_RE = re.compile(r'-+\s*ATOM.*-+')
+_MOLINPOT_RE = re.compile(
+    r'^\s*(?:\d+|\*+)(?:\s*[A-Za-z][A-Za-z0-9]*)?\s+\d+\s+'
+    r'([+-]?\d+(?:\.\d*)?(?:[eEdD][+-]?\d+)?)\s+'
+    r'([+-]?\d+(?:\.\d*)?(?:[eEdD][+-]?\d+)?)\s+'
+    r'([+-]?\d+(?:\.\d*)?(?:[eEdD][+-]?\d+)?)'
+    r'(?:\s+[+-]?\d+(?:\.\d*)?(?:[eEdD][+-]?\d+)?)?\s+(\d+)\s*$'
+)
+
+
+def _tail_lines(filename, nlines):
+    """Read the last ``nlines`` lines from ``filename`` without loading all of it."""
+    if nlines <= 0:
+        return []
+    with open(filename, 'rb') as fd:
+        fd.seek(0, os.SEEK_END)
+        pos = fd.tell()
+        chunk_size = 65536
+        chunks = []
+        nl_count = 0
+        while pos > 0 and nl_count <= nlines:
+            step = min(chunk_size, pos)
+            pos -= step
+            fd.seek(pos)
+            buf = fd.read(step)
+            chunks.append(buf)
+            nl_count += buf.count(b'\n')
+    raw = b''.join(reversed(chunks))
+    return raw.decode('utf-8', errors='replace').splitlines()[-nlines:]
 
 
 class PhagenIO(object):
@@ -52,20 +86,34 @@ class PhagenIO(object):
         self.lmax_mode = None
         self.nlmax = None
         self.energies = None
+        self._prototypical_atoms = None
+        self._prototypical_atoms_source = None
 
-    def write_input_file(self, filename='input.ms'): # noqa: C901
-        # in input folder
-        LOGGER.debug("Writing Phagen input file")
+    @property
+    def prototypical_atoms(self):
+        if self._prototypical_atoms is None and self._prototypical_atoms_source is not None:
+            self.load_prototypical_atoms(self._prototypical_atoms_source)
+        return self._prototypical_atoms
+
+    @prototypical_atoms.setter
+    def prototypical_atoms(self, value):
+        self._prototypical_atoms = value
+        self._prototypical_atoms_source = None
+
+    def schedule_prototypical_atoms(self, filename='molinpot3.out'):
+        self._prototypical_atoms = None
+        self._prototypical_atoms_source = os.path.abspath(filename)
+
+    def format_input_content(self): # noqa: C901
+        LOGGER.debug("Formatting Phagen input content")
         atoms = self.parameters.atoms
         if not atoms.has('mt_radii'):
-            for a in atoms:
-                a.set('mt_radius', 0.)
+            atoms.set_array('mt_radii', np.zeros(len(atoms), dtype=float))
 
         if not atoms.has('mt_radii_scale'):
-            for a in atoms:
-                a.set('mt_radius_scale', 1.)
+            atoms.set_array('mt_radii_scale', np.ones(len(atoms), dtype=float))
 
-        radii = atoms.get_array('mt_radii')
+        radii = atoms.get_array('mt_radii').copy()
         radii_scale = atoms.get_array('mt_radii_scale')
 
         if np.all(radii == 0) and np.all(radii_scale == 1):
@@ -104,42 +152,48 @@ class PhagenIO(object):
             print(err)
             absorber = 0
 
-        cluster_section = ''
-        absorber_line = ''
-        line_format = '{:>10s}{:4d}{:11.6f}{:14.6f}{:14.6f}{:13.4f}\n'
-        for iat, atom in enumerate(atoms):
-            symbol = atom.symbol
-            if symbol == 'X':
-                symbol = 'ES'
-            number = atom.number
-            x, y, z = atom.position
-            r = radii[iat]
-            cluster_line = line_format.format(symbol, number, x, y, z, r)
-            # store absober line
-            if atom.index == absorber:
-                absorber_line = cluster_line
+        symbols = atoms.get_chemical_symbols()
+        num_list = atoms.numbers.tolist()
+        pos_list = atoms.positions.tolist()
+        rad_list = radii.tolist()
+        line_format = '{:>10s}{:4d}{:11.6f}{:14.6f}{:14.6f}{:13.4f}\n'.format
+        cluster_lines = ['']
+        append_line = cluster_lines.append
+        for iat, (sym, num, pos, rad) in enumerate(zip(symbols, num_list, pos_list, rad_list)):
+            symbol = 'ES' if sym == 'X' else sym
+            cluster_line = line_format(symbol, num, pos[0], pos[1], pos[2], rad)
+            if iat == absorber:
+                cluster_lines[0] = cluster_line
             else:
-                cluster_section += cluster_line
+                append_line(cluster_line)
 
-        cluster_section = absorber_line + cluster_section
-        cluster_section += '{:10d}{:4d}{:10.0f}{:9.0f}{:9.0f}{:8.0f}\n'.format(
-            -1, -1, 0, 0, 0, 0)
+        append_line(
+            '{:10d}{:4d}{:10.0f}{:9.0f}{:9.0f}{:8.0f}\n'.format(
+                -1, -1, 0, 0, 0, 0
+            )
+        )
+        cluster_section = ''.join(cluster_lines)
 
         # Ionicity section
         ionicity = self.parameters.ionicity
-        ionicity_section = ''
-        ionicity_format = '{:8d}{:9.2f}\n'
+        ionicity_parts = []
+        ionicity_format = '{:8d}{:9.2f}\n'.format
         numbers = np.unique(atoms.numbers)
-        for Z in numbers:
+        for Z in numbers.tolist():
             try:
                 symbol = chemical_symbols[Z]
                 charge = ionicity[symbol]
             except KeyError:
                 charge = 0
-            ionicity_section += ionicity_format.format(Z, charge)
-        ionicity_section += '{:8d}\n'.format(-1)
+            ionicity_parts.append(ionicity_format(Z, charge))
+        ionicity_parts.append('{:8d}\n'.format(-1))
+        ionicity_section = ''.join(ionicity_parts)
 
-        content = header + cluster_section + ionicity_section
+        return header + cluster_section + ionicity_section
+
+    def write_input_content(self, filename='input.ms', content=None):
+        if content is None:
+            content = self.format_input_content()
 
         # Write the content to filename
         try:
@@ -157,6 +211,10 @@ class PhagenIO(object):
             modified = True
 
         return modified
+
+    def write_input_file(self, filename='input.ms'): # noqa: C901
+        LOGGER.debug("Writing Phagen input file")
+        return self.write_input_content(filename=filename)
 
     def write_include_file(self, filename='msxas3.inc'):
         # read the whole include file content
@@ -179,152 +237,295 @@ class PhagenIO(object):
             modified = True
         return modified
 
+    def _load_tl_file_fast(self, raw):
+        lines = raw.splitlines()
+        if not lines:
+            return None
+        header = lines[0].split()
+        if len(header) < 5:
+            return None
+        nat, ne, _, ipot, lmax_mode = map(int, header[:5])
+        if nat <= 0 or ne <= 0:
+            return None
+        n_lmax_lines = (nat + 3) // 4
+        idx = 1
+        data = [[] for _ in range(nat)]
+        nlmax = 0
+        n_lines = len(lines)
+        for _ in range(ne):
+            while idx < n_lines and not lines[idx].strip():
+                idx += 1
+            if idx >= n_lines:
+                return None
+            if (idx + n_lmax_lines < n_lines
+                    and b'ATOM' in lines[idx + n_lmax_lines]):
+                pass
+            elif (idx + 1 + n_lmax_lines < n_lines
+                  and b'ATOM' in lines[idx + 1 + n_lmax_lines]):
+                idx += 1
+            else:
+                return None
+            lmax_vals = np.fromstring(
+                b' '.join(lines[idx:idx + n_lmax_lines]).decode('ascii'),
+                dtype=np.int64,
+                sep=' ',
+            )
+            if len(lmax_vals) < nat:
+                return None
+            lmax_vals = lmax_vals[:nat]
+            nlmax = max(nlmax, int(lmax_vals.max()))
+            idx += n_lmax_lines
+            n_rows_arr = lmax_vals + 1
+            total_rows = int(n_rows_arr.sum())
+            if idx + nat + total_rows > n_lines:
+                return None
+            sub = lines[idx:idx + nat + total_rows]
+            if np.all(n_rows_arr == n_rows_arr[0]):
+                step = int(n_rows_arr[0]) + 1
+                if b'ATOM' not in sub[0]:
+                    return None
+                del sub[::step]
+                data_lines = sub
+            else:
+                data_lines = []
+                pos = 0
+                for nr in n_rows_arr.tolist():
+                    if b'ATOM' not in sub[pos]:
+                        return None
+                    data_lines.extend(sub[pos + 1:pos + 1 + nr])
+                    pos += 1 + nr
+            blob = b' '.join(data_lines)
+            if b'D' in blob or b'd' in blob:
+                blob = blob.replace(b'D', b'E').replace(b'd', b'e')
+            arr_1d = np.fromstring(blob.decode('ascii'), dtype=np.float64, sep=' ')
+            if total_rows <= 0 or arr_1d.size % total_rows != 0:
+                return None
+            ncols = arr_1d.size // total_rows
+            if ncols not in (4, 6):
+                return None
+            arr = arr_1d.reshape((total_rows, ncols))
+            ends = np.cumsum(n_rows_arr)
+            starts = np.empty_like(ends)
+            starts[0] = 0
+            starts[1:] = ends[:-1]
+            for ia, (s, e) in enumerate(zip(starts.tolist(), ends.tolist())):
+                data[ia].append(arr[s:e])
+            idx += nat + total_rows
+        self.nat = nat
+        self.ne = ne
+        self.ipot = ipot
+        self.lmax_mode = lmax_mode
+        self.nlmax = nlmax
+        self.tl = data
+        return data
+
     def load_tl_file(self, filename='tmatrix.tl'):
-        atom_data = []
+        with open(filename, 'rb') as fd:
+            raw = fd.read()
 
-        # load all the file in the string 'content'
-        with open(filename, 'r') as fd:
-            content = fd.read()
+        fast_data = self._load_tl_file_fast(raw)
+        if fast_data is not None:
+            return fast_data
 
-        # convert the file to a (nat x ne)  array
-        #
-        # first, split the content in a list for each atom
-        pattern = re.compile(r'-+\s*ATOM.*-+')
-        lines = pattern.split(content)
+        content = raw.decode('ascii')
+        chunks = _TL_ATOM_RE.split(content)
 
-        # get the number of atoms (nat) and the number of energy points (ne)
-        nat, ne, _, ipot, lmax_mode = list(map(int,
-                                               content.split('\n')[0].split()))
+        nat, ne, _, ipot, lmax_mode = list(map(
+            int, content.split('\n')[0].split()
+        ))
         self.nat = nat
         self.ne = ne
         self.ipot = ipot
         self.lmax_mode = lmax_mode
 
-        # extract atom data
-        for line in lines:
-            numbers_str = ''.join(line.strip().split('\n')).split()
-            numbers = []
-            for n in numbers_str:
-                if not re.match(r'^\d+$', n):
-                    numbers.append(float(n))
-            if len(numbers) > 0:
-                array = np.array(numbers).reshape((-1, 4))
+        atom_data = []
+        nlmax = 0
+        for chunk in chunks:
+            row_lines = []
+            for ln in chunk.splitlines():
+                s = ln.strip()
+                if not s:
+                    continue
+                if '.' in s:
+                    row_lines.append(s)
+            if row_lines:
+                ncols = len(row_lines[0].split())
+                array = np.fromstring(
+                    ' '.join(row_lines), dtype=np.float64, sep=' '
+                ).reshape((-1, ncols))
+                nlmax = max(nlmax, array.shape[0] - 1)
                 atom_data.append(array)
 
-        # construct the data array
         data = []
         for i in range(nat):
             data.append([])
             for j in range(ne):
                 data[i].append(atom_data[j * nat + i])
 
+        self.nlmax = nlmax
         self.tl = data
         return data
+
+    def compute_energies(self, unit='eV'):
+        emin = self.parameters.emin
+        emax = self.parameters.emax
+        delta = self.parameters.delta
+        energies = np.arange(emin, emax, delta)
+        if len(energies) == 0:
+            energies = np.array([emin])
+        if energies[-1] + delta / 2 < emax:
+            energies = np.append(energies, energies[-1] + delta)
+
+        # conversion in eV
+        if unit == 'eV':
+            energies = (energies * UREG.Ry).to('eV')
+
+        return energies
 
     def write_tl_file(self, filename='tmatrix.tl'):
 
         def get_lmaxs(ie):
-            lmaxs = np.zeros(int(4 * np.ceil(self.nat / 4.)), dtype=int)
-            for a in range(self.nat):
-                lmaxs[a] = len(self.tl[a][ie]) - 1
-            lmaxs = lmaxs.reshape((-1, 4))
-            return lmaxs
+            pad = (-self.nat) % 4
+            lmax_list = [len(self.tl[a][ie]) - 1 for a in range(self.nat)]
+            if pad:
+                lmax_list.extend([0] * pad)
+            return np.asarray(lmax_list, dtype=np.int64).reshape((-1, 4))
 
-        def get_energies(unit='eV'):
-            emin = self.parameters.emin
-            emax = self.parameters.emax
-            delta = self.parameters.delta
-            energies = np.arange(emin, emax, delta)
-            if len(energies) == 0:
-                energies = np.array([emin])
-            if energies[-1] + delta / 2 < emax:
-                energies = np.append(energies, energies[-1] + delta)
+        chunks = [
+            f'{self.nat:>9}{self.ne:>9}{1:>9}{self.ipot:>9}'
+            f'{self.lmax_mode:>9}\n'
+        ]
+        fmt_lmax_row = '%9d%9d%9d%9d\n'
+        fmt_4 = '   %9.4f %9.4f%18.6E%18.6E\n'
+        fmt_6 = '   %9.4f %9.4f%18.6E%18.6E%18.6E%18.6E\n'
+        nlmax = 0
+        for ie in range(self.ne):
+            lmaxs = get_lmaxs(ie)
+            if len(lmaxs):
+                nlmax = int(max(nlmax, int(np.max(lmaxs))))
+                chunks.append(
+                    (fmt_lmax_row * len(lmaxs)) % tuple(lmaxs.ravel().tolist())
+                )
 
-            # conversion in eV
-            if unit == 'eV':
-                energies = (energies * UREG.Ry).to('eV')
-
-            return energies
-
-        def custom_strfloat(f):
-            mantissa, exponent = '{:.10E}'.format(f).split('E')
-            m = format(float(mantissa) / 10, '.6f').replace('-0', '-')
-            e = format(int(exponent) + 1, '+03d')
-            return '     {}E{}'.format(m, e)
+            for ia in range(self.nat):
+                chunks.append(
+                    f'--------------------------  ATOM{ia + 1:>4}'
+                    f'  -----------------------\n'
+                )
+                block = np.asarray(self.tl[ia][ie], dtype=np.float64)
+                ncols = block.shape[1]
+                row_fmt = fmt_6 if ncols == 6 else fmt_4
+                chunks.append(
+                    (row_fmt * len(block)) % tuple(block.ravel().tolist())
+                )
 
         with open(filename, 'w') as fd:
-            fd.write('{:>9}{:>9}{:>9}{:>9}{:>9}\n'.format(self.nat, self.ne, 1,
-                                                          self.ipot,
-                                                          self.lmax_mode))
-
-            nlmax = 0
-            for ie in range(self.ne):
-                # write all lmaxs for each energy set
-                lmaxs = get_lmaxs(ie)
-                nlmax = int(max(nlmax, np.max(lmaxs)))
-                fmt1 = '{:>9}' * 4 + '\n'
-                fmt2 = '{:12.4f}{:10.4f}'
-                fmt3 = '{:18.6E}'
-                fmt_line = '   {:9.4f} {:9.4f}{:18.6E}{:18.6E}\n'
-                for _ in lmaxs:
-                    fd.write(fmt1.format(*_))
-
-                for ia in range(self.nat):
-                    # write the atom header line
-                    fd.write('{}ATOM{:>4}{}\n'.format('-' * 26 + '  ', ia + 1,
-                                                      '  ' + '-' * 23))
-                    for _a, _b, _c, _d in self.tl[ia][ie]:
-                        # fd.write(fmt2.format(_a, _b))
-                        # fd.write(custom_strfloat(_c))
-                        # fd.write(custom_strfloat(_d))
-                        #fd.write('\n')
-                        fd.write(fmt_line.format(_a, _b, _c, _d))
-            self.nlmax = nlmax
-            self.energies = get_energies()
+            fd.writelines(chunks)
+        self.nlmax = nlmax
+        self.energies = self.compute_energies()
 
     def load_cluster_file(self, filename='cluster.clu'):
-        data = np.loadtxt(filename, skiprows=1, usecols=(0, 2, 3, 4, 5, 6))
+        parts = []
+        fixed_ok = True
+        with open(filename, 'r') as fd:
+            lines = fd.read().splitlines()
+        for ln in lines[1:]:
+            if not ln.strip():
+                continue
+            if (
+                len(ln) >= 51
+                and '.' in ln[20:30]
+                and '.' in ln[30:40]
+                and '.' in ln[40:50]
+            ):
+                parts.append(f'{ln[20:30]} {ln[30:40]} {ln[40:50]} {ln[50:]}')
+            else:
+                fixed_ok = False
+                break
+
+        if fixed_ok and parts:
+            arr_1d = np.fromstring(' '.join(parts), dtype=np.float64, sep=' ')
+            if arr_1d.size == 4 * len(parts):
+                arr = arr_1d.reshape((-1, 4))
+                rel_xyz = arr[:, :3]
+                proto_col = arr[:, 3].astype(np.int64)
+            else:
+                fixed_ok = False
+        if not fixed_ok or not parts:
+            data = np.atleast_2d(
+                np.loadtxt(filename, skiprows=1, usecols=(0, 2, 3, 4, 5, 6))
+            )
+            rel_xyz = data[:, 2:5]
+            proto_col = data[:, -1].astype(np.int64)
+
         atoms = self.parameters.atoms
+        absorber_position = atoms.positions[atoms.absorber]
+        positions = rel_xyz + absorber_position
+        all_positions = atoms.get_positions()
 
-        absorber_position = atoms[atoms.absorber].position
-        positions = data[:, 2:5] + absorber_position
+        _, indices = cKDTree(positions).query(all_positions)
+        indices = np.atleast_1d(indices)
+        proto_indices = proto_col[indices]
+        atoms.set_array('proto_indices', proto_indices)
 
-        proto_indices = []
-        for atom in atoms:
-            i = np.argmin(np.linalg.norm(positions - atom.position, axis=1))
-            proto_index = int(data[i, -1])
-            proto_indices.append(proto_index)
-        atoms.set_array('proto_indices', np.array(proto_indices))
-        self.nateqm = int(np.max([
-            len(np.where(data[:, -1] == i)[0]) for i in range(1, self.nat + 1)
-        ]))
+        nat = self.nat
+        if nat is not None and nat > 0:
+            counts = np.bincount(proto_col, minlength=nat + 1)
+            self.nateqm = int(counts[1:nat + 1].max())
+        elif len(proto_col):
+            counts = np.bincount(proto_col)
+            self.nateqm = int(counts[1:].max()) if len(counts) > 1 else 0
+        else:
+            self.nateqm = 0
 
     def load_prototypical_atoms(self, filename='molinpot3.out'):
-        with open(filename, 'r') as fd:
-            content = fd.readlines()
-
         atoms = self.parameters.atoms
-        content = content[-len(atoms):]
-        proto = Atoms()
+        content = _tail_lines(filename, len(atoms))
+
+        coords = []
+        match = _MOLINPOT_RE.match
         for line in content:
-            datatxt = np.array(re.split(r'\s+', line.strip(' \n')))
-            neq = int(datatxt[-1])
-            if neq == 0:
-                Z = int(datatxt[1])
-                xyz = (datatxt[[2, 3, 4]].astype(float) * UREG.a0).to(
-                       'angstrom').magnitude
-                sym = chemical_symbols[Z]
-                proto += Atom(sym, position=xyz)
-        # now translate the cluster so that the protocluster is at the
-        # same origin than the original cluster
-        origin0 = atoms[atoms.absorber].position
-        origin1 = proto[0].position
-        proto.translate(origin0 - origin1)
-        # for each atom in this prototypical cluster, find the corresponding
-        # atom index in the original cluster
-        indices = []
-        for atom in proto:
-            indices.append(get_atom_index(atoms, *atom.position))
+            parts = line.split()
+            if not parts:
+                continue
+            if parts[-1] != '0':
+                m = match(line)
+                if m is not None and int(m.group(4)) == 0:
+                    coords.append((
+                        float(m.group(1).replace('D', 'e').replace('d', 'e')),
+                        float(m.group(2).replace('D', 'e').replace('d', 'e')),
+                        float(m.group(3).replace('D', 'e').replace('d', 'e')),
+                    ))
+                continue
+            if 6 <= len(parts) <= 8:
+                try:
+                    off = 3 if (len(parts) == 8 or not parts[1].isdigit()) else 2
+                    coords.append((
+                        float(parts[off]),
+                        float(parts[off + 1]),
+                        float(parts[off + 2]),
+                    ))
+                    continue
+                except ValueError:
+                    pass
+            m = match(line)
+            if m is not None and int(m.group(4)) == 0:
+                coords.append((
+                    float(m.group(1).replace('D', 'e').replace('d', 'e')),
+                    float(m.group(2).replace('D', 'e').replace('d', 'e')),
+                    float(m.group(3).replace('D', 'e').replace('d', 'e')),
+                ))
+
+        if not coords:
+            self.prototypical_atoms = atoms[[]]
+            return self.prototypical_atoms
+
+        coords_arr = np.asarray(coords, dtype=np.float64) * _BOHR_TO_ANGSTROM
+        origin0 = atoms.positions[atoms.absorber]
+        coords_arr += (origin0 - coords_arr[0])
+
+        _, indices = cKDTree(atoms.get_positions()).query(coords_arr)
+        indices = np.atleast_1d(indices)
         self.prototypical_atoms = atoms[indices]
         return self.prototypical_atoms
 
@@ -335,7 +536,10 @@ class PhagenIO(object):
             data = fd.readlines()
 
         for d in data:
-            if d[1] == 'a':
+            stripped = d.lstrip()
+            if not stripped:
+                continue
+            if stripped.startswith('atom'):
                 a_index += 1
                 d = d.split()
                 a = {'Symbol': d[1], 'distance': float(d[4]),
@@ -756,18 +960,43 @@ class SpecIO(object):
         else:
             ibwd_arr = np.zeros((nat), dtype=int)
         thbwd_arr = np.ones((nat))
-        for at in p.extra_atoms:
-            i = at.get('proto_index') - 1
-            thfwd_arr[i] = at.get('forward_angle')
-            thbwd_arr[i] = at.get('backward_angle')
-            nra_arr[i] = at.get('RA_cut_off')
-        for i in range(p.extra_nat):
-            line = create_line("N_RA,THFWD,IBWD,THBWD(NAT)", dots=True)
-            line = fillstr(line, format(nra_arr[i], 'd'), 9, 'left')
-            line = fillstr(line, format(thfwd_arr[i], '.2f'), 19, 'decimal')
-            line = fillstr(line, format(ibwd_arr[i], 'd'), 29, 'left')
-            line = fillstr(line, format(thbwd_arr[i], '.2f'), 39, 'decimal')
-            content += line
+        extra_atoms = p.extra_atoms
+        if len(extra_atoms):
+            proto_idx = (
+                extra_atoms.get_array('proto_indices').astype(int) - 1
+                if extra_atoms.has('proto_indices')
+                else np.zeros(len(extra_atoms), dtype=int)
+            )
+            thfwd_arr[proto_idx] = (
+                extra_atoms.get_array('forward_angles')
+                if extra_atoms.has('forward_angles') else 20.
+            )
+            thbwd_arr[proto_idx] = (
+                extra_atoms.get_array('backward_angles')
+                if extra_atoms.has('backward_angles') else 20.
+            )
+            nra_arr[proto_idx] = (
+                extra_atoms.get_array('RA_cuts_off')
+                if extra_atoms.has('RA_cuts_off') else 1
+            )
+        nra_lines = []
+        nra_list = nra_arr.tolist()
+        thfwd_list = thfwd_arr.tolist()
+        ibwd_list = ibwd_arr.tolist()
+        thbwd_list = thbwd_arr.tolist()
+        for nra_v, thf_v, ibw_v, thb_v in zip(nra_list, thfwd_list, ibwd_list, thbwd_list):
+            if 0 <= nra_v < 100 and 0 <= ibw_v < 100000 and 0.0 <= thf_v < 1000.0 and 0.0 <= thb_v < 1000.0:
+                nra_lines.append(
+                    f"    * ..{nra_v:>2d}   {thf_v:10.2f}{ibw_v:>7d}   {thb_v:10.2f}      N_RA,THFWD,IBWD,THBWD(NAT)   *\n"
+                )
+            else:
+                line = create_line("N_RA,THFWD,IBWD,THBWD(NAT)", dots=True)
+                line = fillstr(line, format(nra_v, 'd'), 9, 'left')
+                line = fillstr(line, format(thf_v, '.2f'), 19, 'decimal')
+                line = fillstr(line, format(ibw_v, 'd'), 29, 'left')
+                line = fillstr(line, format(thb_v, '.2f'), 39, 'decimal')
+                nra_lines.append(line)
+        content += ''.join(nra_lines)
 
         line = create_line("IPW,NCUT,PCTINT,IPP")
         line = fillstr(line, str(p.get_parameter('calc_ipw')), 9, 'left')
@@ -821,17 +1050,25 @@ class SpecIO(object):
         uj2_array = np.zeros((4 * nlines))
         # Now, for each atom in the cluster, get the mean_square_vibration and
         # store it in the index corresponding to the prototypical index
-        for at in p.extra_atoms:
-            i = at.get('proto_index') - 1
-            msq_vib = at.get('mean_square_vibration')
-            uj2_array[i] = msq_vib
+        if len(extra_atoms):
+            uj2_array[proto_idx] = (
+                extra_atoms.get_array('mean_square_vibrations')
+                if extra_atoms.has('mean_square_vibrations') else 0.
+            )
         uj2_array = uj2_array.reshape((nlines, 4))
-        for i in range(nlines):
-            line = create_line("UJ2(NAT)", dots=True)
-            for j, o in enumerate((9, 19, 29, 39)):
-                line = fillstr(line, format(uj2_array[i, j], '.5f'), o,
-                               'decimal')
-            content += line
+        uj2_lines = []
+        for row in uj2_array.tolist():
+            v0, v1, v2, v3 = row
+            if 0.0 <= v0 < 100.0 and 0.0 <= v1 < 100.0 and 0.0 <= v2 < 100.0 and 0.0 <= v3 < 100.0:
+                uj2_lines.append(
+                    f"    * ..{v0:8.5f}  {v1:8.5f}  {v2:8.5f}  {v3:8.5f}   UJ2(NAT)                     *\n"
+                )
+            else:
+                line = create_line("UJ2(NAT)", dots=True)
+                for j, o in enumerate((9, 19, 29, 39)):
+                    line = fillstr(line, format(row[j], '.5f'), o, 'decimal')
+                uj2_lines.append(line)
+        content += ''.join(uj2_lines)
         content += rule()
 
         content += title(' ' * 17 + 'INPUT FILES (PHD, EXAFS, LEED, AED, '

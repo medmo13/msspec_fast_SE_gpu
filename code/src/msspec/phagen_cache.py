@@ -8,6 +8,7 @@ import tempfile
 
 
 CACHE_FORMAT = 1
+_INPUT_COMMENT_RE = re.compile(r" c .*\n")
 REQUIRED_PHAGEN_OUTPUTS = (
     "tmatrix.tl",
     "tmatrix.rad",
@@ -16,12 +17,17 @@ REQUIRED_PHAGEN_OUTPUTS = (
 )
 
 
+def normalized_input_digest_text(content):
+    """Hash PHAGEN input text while ignoring its auto-generated comment lines."""
+    content = _INPUT_COMMENT_RE.sub("", content)
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
 def normalized_input_digest(filename):
     """Hash PHAGEN input while ignoring its auto-generated comment lines."""
     with open(filename, "r") as stream:
         content = stream.read()
-    content = re.sub(r" c .*\n", "", content)
-    return hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return normalized_input_digest_text(content)
 
 
 def _sha256_file(filename):
@@ -32,15 +38,32 @@ def _sha256_file(filename):
     return digest.hexdigest()
 
 
-def write_phagen_cache_manifest(input_filename, output_folder, producer_filename=None):
+def write_phagen_cache_manifest(
+    input_filename,
+    output_folder,
+    producer_filename=None,
+    return_manifest=False,
+    input_digest=None,
+    phagen_precision=None,
+):
     """Record a fresh run; identify its library when supplied by the caller."""
-    manifest = _phagen_cache_manifest(input_filename, output_folder, "fresh_phagen_run")
+    manifest = _phagen_cache_manifest(
+        input_filename,
+        output_folder,
+        "fresh_phagen_run",
+        input_digest=input_digest,
+    )
+    if phagen_precision is not None:
+        manifest["phagen_precision"] = phagen_precision
     if producer_filename is not None:
         manifest["producer"] = {
             "library_path": os.path.realpath(producer_filename),
             "library_sha256": _sha256_file(producer_filename),
         }
-    return _write_phagen_cache_manifest(output_folder, manifest)
+    manifest_filename = _write_phagen_cache_manifest(output_folder, manifest)
+    if return_manifest:
+        return manifest_filename, manifest
+    return manifest_filename
 
 
 def import_legacy_phagen_cache_manifest(input_filename, output_folder):
@@ -84,7 +107,7 @@ def _write_phagen_cache_manifest(output_folder, manifest):
     return manifest_filename
 
 
-def _phagen_cache_manifest(input_filename, output_folder, provenance):
+def _phagen_cache_manifest(input_filename, output_folder, provenance, input_digest=None):
     outputs = {}
     for relative_path in REQUIRED_PHAGEN_OUTPUTS:
         filename = os.path.join(output_folder, relative_path)
@@ -95,17 +118,25 @@ def _phagen_cache_manifest(input_filename, output_folder, provenance):
             )
         outputs[relative_path] = _sha256_file(filename)
 
+    if input_digest is None:
+        input_digest = normalized_input_digest(input_filename)
+
     manifest = {
         "format": CACHE_FORMAT,
         "provenance": provenance,
-        "input_sha256": normalized_input_digest(input_filename),
+        "input_sha256": input_digest,
         "outputs": outputs,
     }
     return manifest
 
 
-def validate_phagen_cache(input_filename, expected_input_digest, output_folder):
-    """Fail closed unless input, manifest, and all required outputs agree."""
+def validate_phagen_cache(
+    input_filename,
+    expected_input_digest,
+    output_folder,
+    expected_precision=None,
+):
+    """Fail closed unless input, manifest, precision, and all required outputs agree."""
     manifest_filename = os.path.join(output_folder, "phagen_cache.json")
     if not os.path.isfile(input_filename):
         raise RuntimeError("PHAGEN cache input is missing: {}".format(input_filename))
@@ -138,6 +169,20 @@ def validate_phagen_cache(input_filename, expected_input_digest, output_folder):
     manifest_input_digest = manifest.get("input_sha256")
     if manifest_input_digest != cached_input_digest:
         raise RuntimeError("PHAGEN cache input hash does not match its manifest")
+
+    if expected_precision is not None:
+        cached_precision = manifest.get("phagen_precision")
+        if cached_precision is not None and cached_precision != expected_precision:
+            raise RuntimeError(
+                "PHAGEN cache precision {!r} does not match requested {!r}".format(
+                    cached_precision, expected_precision
+                )
+            )
+        if cached_precision is None and expected_precision != "mixed":
+            raise RuntimeError(
+                "PHAGEN cache manifest has no recorded precision; refusing reuse "
+                "for phagen_precision={!r}".format(expected_precision)
+            )
 
     producer = manifest.get("producer")
     if producer:

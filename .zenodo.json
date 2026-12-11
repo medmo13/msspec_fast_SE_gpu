@@ -1,0 +1,33 @@
+{
+  "title": "MsSpec Fast GPU: Exact Factorised Edge-DP Photoelectron Diffraction and CPU/GPU PHAGEN Potential/T-Matrix Solver",
+  "description": "GPU- and OpenMP-accelerated Photoelectron Diffraction (PED) and PHAGEN muffin-tin/T-matrix engine for MsSpec, combining O(N^2 K) / O(N Z K) factorised Rehr-Albers edge-recursion solvers on CPU and CUDA GPUs with an exact OpenMP/CUDA C++ PHAGEN engine featuring mixed/double/single precision control, CPU+GPU dynamic hybrid work-stealing, and Smart 'auto' hardware dispatch.",
+  "license": "GPL-3.0-or-later",
+  "upload_type": "software",
+  "creators": [
+    {
+      "name": "Benaissa, Mohammed",
+      "affiliation": "Institut de Physique de Rennes (IPR), CNRS UMR 6251, Université de Rennes"
+    }
+  ],
+  "keywords": [
+    "MsSpec",
+    "PHAGEN",
+    "photoelectron diffraction",
+    "multiple scattering",
+    "Rehr-Albers",
+    "muffin-tin potential",
+    "CUDA",
+    "OpenMP",
+    "CPU+GPU hybrid"
+  ],
+  "grants": [
+    {
+      "code": "101073486",
+      "funder": {
+        "doi": "10.13039/100018693",
+        "name": "European Commission"
+      },
+      "title": "HORIZON-MSCA-2021-DN-01 — European Electron Spectroscopy Laboratory (EUSpecLab)"
+    }
+  ]
+}

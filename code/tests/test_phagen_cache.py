@@ -264,5 +264,33 @@ class DerivedPhagenCacheTests(unittest.TestCase):
                     validate_phagen_cache(input_file, normalized_input_digest(input_file), output_folder)
 
 
+class PhagenBackendMockGuardTests(unittest.TestCase):
+    def test_cdll_mock_bypasses_phagen_caches(self):
+        import ctypes
+        from msspec import phagen_backend
+
+        # Prime caches with real ctypes.CDLL first
+        real_built = phagen_backend.phagen_gpu_is_built()
+        self.assertIsInstance(real_built, bool)
+
+        class FakeFn:
+            def __init__(self, ret):
+                self.ret = ret
+                self.argtypes = None
+                self.restype = None
+
+            def __call__(self, *args):
+                return self.ret
+
+        class FakeLib:
+            phagen_gpu_is_built = FakeFn(0)
+            phagen_gpu_device_available = FakeFn(0)
+
+        with patch.object(ctypes, "CDLL", return_value=FakeLib()) as mock_cdll:
+            self.assertFalse(phagen_backend.phagen_gpu_is_built())
+            self.assertFalse(phagen_backend.phagen_gpu_device_available())
+            mock_cdll.assert_called()
+
+
 if __name__ == "__main__":
     unittest.main()

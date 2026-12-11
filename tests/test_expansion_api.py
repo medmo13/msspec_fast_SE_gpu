@@ -65,7 +65,10 @@ for key, val in cfg.get("post_calc_params", {}).items():
     calc.calculation_parameters.set_parameter(key, val)
 
 try:
-    res = calc.get_theta_scan(theta=th, phi=0.0, level="2p", kinetic_energy=297.0)
+    if cfg.get("action") == "energy_scan":
+        res = calc.get_energy_scan(theta=0.0, phi=0.0, level="2p", kinetic_energy=cfg["ke"])
+    else:
+        res = calc.get_theta_scan(theta=th, phi=0.0, level="2p", kinetic_energy=297.0)
 except Exception as exc:
     if cfg.get("expect_error"):
         print("ERR_JSON=" + json.dumps({"type": type(exc).__name__, "msg": str(exc)}))
@@ -83,8 +86,9 @@ if cfg.get("allow_preset_env"):
     env_after = {k: os.environ.get(k) for k in sorted(os.environ) if k.startswith("MSSPEC_EDGEDP")}
     assert env_snap == env_after, f"Preset env mutated: before={env_snap}, after={env_after}"
 else:
-    assert not any(k.startswith("MSSPEC_EDGEDP") for k in os.environ), (
-        f"Env var leaked after calculation: {[k for k in os.environ if k.startswith('MSSPEC_EDGEDP')]}"
+    assert not any(k.startswith("MSSPEC_EDGEDP") or k.startswith("MSSPEC_PHAGEN_") for k in os.environ), (
+        f"Env var leaked after calculation: "
+        f"{[k for k in os.environ if k.startswith('MSSPEC_EDGEDP') or k.startswith('MSSPEC_PHAGEN_')]}"
     )
 
 print("API_JSON=" + json.dumps({"resources": calc.resources, "omp_before": omp_before, "omp_after": omp_after}, default=str))
@@ -102,7 +106,7 @@ def clean_env(extra=None):
     env["MPLCONFIGDIR"] = "/tmp/mplcfg"
     env["OPENBLAS_NUM_THREADS"] = "1"
     for k in list(env):
-        if k.startswith("MSSPEC_EDGEDP") or k == "MSSPEC_REUSE_PHAGEN":
+        if k.startswith("MSSPEC_EDGEDP") or k.startswith("MSSPEC_PHAGEN_") or k == "MSSPEC_REUSE_PHAGEN":
             env.pop(k)
     if extra:
         env.update(extra)
@@ -478,6 +482,142 @@ def main():
                 raise AssertionError(f"Expected ValueError for kwargs={kw}")
 
         print(f"[PASS] unambiguous expansion_* & inversion_* presets  | sparse err={e_sparse_pair:.2e}", flush=True)
+
+        # Validate PHAGEN precision & hybrid backend options + aliases
+        for prec_in, prec_exp in [
+            ("double", "double"),
+            ("fp64", "double"),
+            ("mixed", "mixed"),
+            ("single", "single"),
+            ("fp32", "single"),
+        ]:
+            c_ok = MSSPEC(spectroscopy="PED", algorithm="expansion", phagen_precision=prec_in, folder=str(tmp_p / f"p_{prec_in}"))
+            assert c_ok.phagen_precision == prec_exp, (prec_in, c_ok.phagen_precision)
+
+        c_hyb = MSSPEC(spectroscopy="PED", algorithm="expansion", backend="cpu+gpu", folder=str(tmp_p / "hyb_alias"))
+        assert c_hyb.backend == "hybrid", c_hyb.backend
+        c_phhyb = MSSPEC(spectroscopy="PED", algorithm="expansion_factorised_sparse_gpu", phagen_backend="cpu+gpu", folder=str(tmp_p / "ph_hyb_alias"))
+        assert c_phhyb.phagen_backend == "hybrid", c_phhyb.phagen_backend
+
+        for kw in (
+            {"spectroscopy": "PED", "algorithm": "expansion", "phagen_precision": "quad"},
+            {"spectroscopy": "PED", "algorithm": "expansion", "phagen_precision": 32},
+            {"spectroscopy": "PED", "algorithm": "expansion", "phagen_backend": "tpu"},
+            {"spectroscopy": "PED", "algorithm": "expansion", "backend": "tpu"},
+            {"spectroscopy": "PED", "algorithm": "expansion", "backend": "hybrid", "spinpol": True},
+            {"spectroscopy": "PED", "algorithm": "expansion_enumeration", "backend": "hybrid"},
+        ):
+            try:
+                MSSPEC(folder=str(tmp_p / "ph_inv"), **kw)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError(f"Expected ValueError for kwargs={kw}")
+
+        # Precision-aware PHAGEN cache reuse & invalidation check
+        cache_dir = str(tmp_p / "ph_prec_cache")
+        cs_s1, m_s1, _ = run_api_worker(
+            {
+                "label": "ph_cache_s1",
+                "algorithm": "expansion_factorised_gpu",
+                "folder": cache_dir,
+                "init_kwargs": {"phagen_precision": "single", "nthreads": 2},
+                "out_npy": str(tmp_p / "cache_s1.npy"),
+            },
+            extra_env={"MSSPEC_REUSE_PHAGEN": "auto"},
+        )
+        assert m_s1["resources"]["phagen_precision"] == "single"
+        assert m_s1["resources"]["phagen_cache_reused"] is False
+
+        cs_s2, m_s2, _ = run_api_worker(
+            {
+                "label": "ph_cache_s2",
+                "algorithm": "expansion_factorised_gpu",
+                "folder": cache_dir,
+                "init_kwargs": {"phagen_precision": "single", "nthreads": 2},
+                "out_npy": str(tmp_p / "cache_s2.npy"),
+            },
+            extra_env={"MSSPEC_REUSE_PHAGEN": "auto"},
+        )
+        assert m_s2["resources"]["phagen_precision"] == "single"
+        assert m_s2["resources"]["phagen_cache_reused"] is True
+        assert rel_err(cs_s2, cs_s1) == 0.0
+
+        cs_m1, m_m1, _ = run_api_worker(
+            {
+                "label": "ph_cache_m1",
+                "algorithm": "expansion_factorised_gpu",
+                "folder": cache_dir,
+                "init_kwargs": {"phagen_precision": "mixed", "nthreads": 2},
+                "out_npy": str(tmp_p / "cache_m1.npy"),
+            },
+            extra_env={"MSSPEC_REUSE_PHAGEN": "auto"},
+        )
+        assert m_m1["resources"]["phagen_precision"] == "mixed"
+        assert m_m1["resources"]["phagen_cache_reused"] is False
+        assert rel_err(cs_m1, enum_ref) < 1e-5
+
+        # Hybrid CPU+GPU PHAGEN co-execution telemetry check
+        cs_hyb, m_hyb, _ = run_api_worker(
+            {
+                "label": "ph_hyb_run",
+                "algorithm": "expansion_factorised_gpu",
+                "folder": str(tmp_p / "hyb_run"),
+                "init_kwargs": {"phagen_backend": "hybrid", "phagen_precision": "mixed", "nthreads": 4},
+                "out_npy": str(tmp_p / "hyb_run.npy"),
+            }
+        )
+        assert m_hyb["resources"]["phagen_backend"] == "hybrid", m_hyb["resources"]
+        assert m_hyb["resources"]["phagen_native_backend"] in ("hybrid", "gpu", "cpu"), m_hyb["resources"]
+        assert m_hyb["resources"]["phagen_molpot_gpu_envs"] > 0, m_hyb["resources"]
+        assert m_hyb["resources"]["phagen_molpot_cpu_envs"] > 0, m_hyb["resources"]
+        assert float(m_hyb["resources"]["phagen_gpu_vram_mb"]) > 0.0, m_hyb["resources"]
+        assert float(m_hyb["resources"]["phagen_host_rss_mb"]) > 0.0, m_hyb["resources"]
+        assert rel_err(cs_hyb, enum_ref) < 1e-5
+
+        # Smart 'auto' dispatch checks (backend='auto', nthreads=4):
+        #  - Small Cu50 SE in 'mixed' -> 'cpu' (avoids kernel/1:64 FP64 overhead)
+        #  - Small Cu50 SE in 'single' -> 'gpu' (FP32 pipeline is fastest)
+        #  - Cu50 NE=51 in 'mixed' -> 'hybrid' (est_tasks=612 >= 512, nthreads=4 >= 2)
+        _, m_auto_mix, _ = run_api_worker(
+            {
+                "label": "smart_auto_cu50_mixed",
+                "algorithm": "expansion",
+                "folder": str(tmp_p / "auto_cu50_mix"),
+                "init_kwargs": {"backend": "auto", "phagen_precision": "mixed", "nthreads": 4},
+                "out_npy": str(tmp_p / "auto_mix.npy"),
+            }
+        )
+        assert m_auto_mix["resources"]["phagen_backend"] == "cpu", m_auto_mix["resources"]
+        assert m_auto_mix["resources"]["phagen_backend_requested"] == "auto"
+
+        _, m_auto_sgl, _ = run_api_worker(
+            {
+                "label": "smart_auto_cu50_single",
+                "algorithm": "expansion",
+                "folder": str(tmp_p / "auto_cu50_sgl"),
+                "init_kwargs": {"backend": "auto", "phagen_precision": "single", "nthreads": 4},
+                "out_npy": str(tmp_p / "auto_sgl.npy"),
+            }
+        )
+        assert m_auto_sgl["resources"]["phagen_backend"] == "gpu", m_auto_sgl["resources"]
+        assert float(m_auto_sgl["resources"]["phagen_gpu_vram_mb"]) > 0.0
+
+        _, m_auto_ne51, _ = run_api_worker(
+            {
+                "label": "smart_auto_cu50_ne51_mixed",
+                "algorithm": "expansion",
+                "folder": str(tmp_p / "auto_cu50_ne51"),
+                "action": "energy_scan",
+                "ke": [68.0, 408.0, 51],
+                "init_kwargs": {"backend": "auto", "phagen_precision": "mixed", "nthreads": 4},
+                "out_npy": str(tmp_p / "auto_ne51.npy"),
+            }
+        )
+        assert m_auto_ne51["resources"]["phagen_backend"] == "hybrid", m_auto_ne51["resources"]
+        assert m_auto_ne51["resources"]["phagen_continuum_gpu_tasks"] > 0, m_auto_ne51["resources"]
+        assert m_auto_ne51["resources"]["phagen_continuum_cpu_tasks"] > 0, m_auto_ne51["resources"]
+        print("[PASS] PHAGEN precision, Smart auto, VRAM/RSS telemetry, cache & hybrid API", flush=True)
 
     print("\nALL EXPANSION PYTHON API TESTS PASSED!")
 

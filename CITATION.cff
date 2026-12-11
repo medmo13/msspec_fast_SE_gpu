@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+title: "MsSpec Fast GPU: Exact Factorised Edge-DP Photoelectron Diffraction and CPU/GPU PHAGEN Potential/T-Matrix Solver"
+message: "If you use this software in academic work, please cite it using the metadata below."
+type: software
+authors:
+  - family-names: Benaissa
+    given-names: Mohammed
+    affiliation: "Institut de Physique de Rennes (IPR), CNRS UMR 6251, Université de Rennes"
+license: GPL-3.0-or-later
+repository-code: "https://github.com/medmo13/msspec_fast_SE_gpu"
+keywords:
+  - MsSpec
+  - PHAGEN
+  - photoelectron diffraction
+  - multiple scattering
+  - CUDA
+  - OpenMP

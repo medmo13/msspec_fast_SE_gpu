@@ -1715,7 +1715,7 @@ C
 C
    1  FORMAT(A7)
    2  FORMAT(21X,10A4)
-   3  FORMAT(7X,A3,9X,A1,9X,I1,6X,I4)
+   3  FORMAT(7X,A3,9X,A1,9X,I1,2X,I8)
    4  FORMAT(8X,F6.3,4X,F6.3,4X,F6.3,3X,A3)
    5  FORMAT(49X,A7)
    6  FORMAT(7X,F6.2,4X,F6.2,4X,F6.2)
@@ -1771,7 +1771,7 @@ C
      &***************************************')
  101  FORMAT('*********************',40X,'*********************')
  102  FORMAT('*********************',10A4,'*********************')
- 103  FORMAT(10X,A3,9X,A1,9X,I1,6X,I4,9X,'CRIST,CENTR,IBAS,NAT')
+ 103  FORMAT(10X,A3,9X,A1,9X,I1,2X,I8,9X,'CRIST,CENTR,IBAS,NAT')
  104  FORMAT(11X,F6.3,4X,F6.3,4X,F6.3,15X,'A,BSURA,CSURA')
  105  FORMAT(///,'ooooooooooooooooooooooooooooooooooooooooo','oooooooooo
      &ooooooooooooooooooooooooooooooo',/,'oooooooooooooooo',50X,'ooooooo

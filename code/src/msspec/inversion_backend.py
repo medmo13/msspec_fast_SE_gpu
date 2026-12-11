@@ -44,8 +44,17 @@ def load_extension(backend):
     return module
 
 
-def gpu_free_bytes():
-    """Query the actual CUDA device only when GPU execution is considered."""
+_CUDART_MEM_INFO_CACHE = None
+
+
+def _get_cudart_mem_info():
+    global _CUDART_MEM_INFO_CACHE
+    can_cache = (
+        getattr(ctypes.util.find_library, '__module__', '') == 'ctypes.util'
+        and getattr(ctypes.CDLL, '__module__', '') == 'ctypes'
+    )
+    if can_cache and _CUDART_MEM_INFO_CACHE is not None:
+        return _CUDART_MEM_INFO_CACHE
     name = ctypes.util.find_library('cudart')
     if name is None:
         raise GPUBackendError('CUDA runtime library is not available')
@@ -56,6 +65,14 @@ def gpu_free_bytes():
     query = runtime.cudaMemGetInfo
     query.argtypes = [ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
     query.restype = ctypes.c_int
+    if can_cache:
+        _CUDART_MEM_INFO_CACHE = query
+    return query
+
+
+def gpu_free_bytes():
+    """Query the actual CUDA device only when GPU execution is considered."""
+    query = _get_cudart_mem_info()
     free, total = ctypes.c_size_t(), ctypes.c_size_t()
     status = query(ctypes.byref(free), ctypes.byref(total))
     if status:

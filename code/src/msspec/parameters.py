@@ -150,27 +150,28 @@ class Parameter(object):
         #    _values = list(_value)
 
 
-        # for i, val in enumerate(_values):
-        for val in np.array(_value).flatten():
-            if self.low_limit != None:
-                assert val >= self.low_limit, self.assert_message(
-                    'Value must be >= {:s}',
-                    str(self.low_limit))
-            if self.high_limit != None:
-                assert val <= self.high_limit, self.assert_message(
-                    'Value must be <= {:s}',
-                    str(self.high_limit))
-            if self.allowed_values != None: #  and isinstance(val, tuple(type(x) for x in self.allowed_values)):
-                assert val in self.allowed_values, self.assert_message(
-                    'This value is not allowed. Please choose between '
-                    'one of {:s}',
-                    str(self.allowed_values))
-            if self.pattern != None:
-                p = re.compile(self.pattern)
-                m = p.match(val)
-                assert m != None, self.assert_message(
-                    'Wrong string format')
-                # _value[i] = val
+        if (self.low_limit is not None or self.high_limit is not None
+                or self.allowed_values is not None or self.pattern is not None):
+            for val in np.array(_value).flatten():
+                if self.low_limit != None:
+                    assert val >= self.low_limit, self.assert_message(
+                        'Value must be >= {:s}',
+                        str(self.low_limit))
+                if self.high_limit != None:
+                    assert val <= self.high_limit, self.assert_message(
+                        'Value must be <= {:s}',
+                        str(self.high_limit))
+                if self.allowed_values != None: #  and isinstance(val, tuple(type(x) for x in self.allowed_values)):
+                    assert val in self.allowed_values, self.assert_message(
+                        'This value is not allowed. Please choose between '
+                        'one of {:s}',
+                        str(self.allowed_values))
+                if self.pattern != None:
+                    p = re.compile(self.pattern)
+                    m = p.match(val)
+                    assert m != None, self.assert_message(
+                        'Wrong string format')
+                    # _value[i] = val
 
         return _value
 

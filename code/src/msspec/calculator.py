@@ -46,6 +46,7 @@ import inspect
 import logging
 import os
 import re
+import resource
 import shutil
 import sys
 import tempfile
@@ -78,6 +79,14 @@ from msspec.expansion_backend import (
 )
 from msspec.inversion_backend import (select_backend, backend_environment,
     serialized_native, GPUBackendError)
+from msspec.phagen_backend import (
+    normalize_phagen_backend,
+    normalize_phagen_precision,
+    phagen_env,
+    phagen_get_last_stats,
+    resolve_phagen_precision,
+    select_phagen_backend,
+)
 from msspec.calcio import CompCurveIO
 from msspec.calcio import PhagenIO
 from msspec.calcio import SpecIO
@@ -105,6 +114,7 @@ from msspec.parameters import SpecMallocParameters
 from msspec.parameters import SpecParameters
 from msspec.parameters import TMatrixParameters
 from msspec.phagen_cache import normalized_input_digest
+from msspec.phagen_cache import normalized_input_digest_text
 from msspec.phagen_cache import validate_phagen_cache
 from msspec.phagen_cache import write_phagen_cache_manifest
 from msspec.phagen_cache import write_derived_phagen_cache_manifest
@@ -131,7 +141,8 @@ class _MSCALCULATOR(Calculator):
                  polarization=None, dichroism=None, spinpol=False,
                  folder='./calc', txt='-', nthreads=None, blas_threads=None,
                  backend=None, gpu_precision='refined', gpu_memory_limit_mb=None,
-                 expansion_mode=None, bond_cutoff=None, **kwargs):
+                 expansion_mode=None, bond_cutoff=None,
+                 phagen_precision=None, phagen_backend=None, **kwargs):
         stdout = sys.stdout
         if isinstance(txt, str) and txt != '-':
                 stdout = open(txt, 'w')
@@ -170,8 +181,7 @@ class _MSCALCULATOR(Calculator):
             )
             self.algorithm_requested = alg_requested
         else:
-            if backend not in (None, 'cpu', 'gpu', 'auto'):
-                raise ValueError("backend must be 'cpu', 'gpu' or 'auto'")
+            backend = normalize_phagen_backend(backend, param_name='backend')
             if expansion_mode is not None or bond_cutoff is not None:
                 raise ValueError(
                     "expansion_mode and bond_cutoff are only supported for spectroscopy='PED'"
@@ -187,11 +197,13 @@ class _MSCALCULATOR(Calculator):
         if gpu_memory_limit_mb is not None and (isinstance(gpu_memory_limit_mb, bool)
                 or not isinstance(gpu_memory_limit_mb, int) or gpu_memory_limit_mb < 1):
             raise ValueError('gpu_memory_limit_mb must be a positive integer or None')
-        if backend == 'gpu' and (spectroscopy != 'PED' or algorithm not in ('inversion', 'expansion') or spinpol):
+        if backend in ('gpu', 'hybrid') and (spectroscopy != 'PED' or algorithm not in ('inversion', 'expansion') or spinpol):
             raise ValueError('GPU backend supports non-spin-polarized PED only')
         self.backend = backend
         self.gpu_precision = gpu_precision
         self.gpu_memory_limit_mb = gpu_memory_limit_mb
+        self.phagen_precision = normalize_phagen_precision(phagen_precision)
+        self.phagen_backend = normalize_phagen_backend(phagen_backend, param_name='phagen_backend')
         self._inversion_extension = None
 
         ########################################################################
@@ -380,17 +392,24 @@ class _MSCALCULATOR(Calculator):
 
     @serialized_native
     def run_phagen(self):
+        t0 = time.time()
         input_fname = os.path.join(self.tmp_folder, 'input/input.ms')
         pot = self.tmatrix_parameters.potential
         # Reuse is default ON for muffin_tin (the digest covers every PHAGEN
         # input for that potential; external potentials have no verified
         # cache and stay explicit opt-in). MSSPEC_REUSE_PHAGEN=0 disables.
         pot_for_cache = self.tmatrix_parameters.potential
+        explicit_reuse = os.environ.get('MSSPEC_REUSE_PHAGEN') == '1'
         if pot_for_cache == 'muffin_tin':
             reuse_cache = os.environ.get('MSSPEC_REUSE_PHAGEN') != '0'
         else:
-            reuse_cache = os.environ.get('MSSPEC_REUSE_PHAGEN') == '1'
+            reuse_cache = explicit_reuse
         cache_manifest = None
+        formatted_input_content = None
+        formatted_input_digest = None
+        has_inmem_format = hasattr(self.phagenio, 'format_input_content')
+        req_ph_prec = getattr(self, 'phagen_precision', None)
+        eff_ph_prec = resolve_phagen_precision(req_ph_prec)
 
         if reuse_cache:
             manifest_exists = os.path.isfile(
@@ -401,23 +420,33 @@ class _MSCALCULATOR(Calculator):
                         "MSSPEC_REUSE_PHAGEN currently supports only the "
                         "muffin_tin potential"
                     )
-                input_folder = os.path.dirname(input_fname)
-                fd, preview_fname = tempfile.mkstemp(
-                    prefix='.input.ms.preview.', dir=input_folder
-                )
-                os.close(fd)
-                try:
-                    self.phagenio.write_input_file(filename=preview_fname)
-                    expected_digest = normalized_input_digest(preview_fname)
-                finally:
-                    os.unlink(preview_fname)
+                if has_inmem_format:
+                    formatted_input_content = self.phagenio.format_input_content()
+                    expected_digest = normalized_input_digest_text(
+                        formatted_input_content
+                    )
+                    formatted_input_digest = expected_digest
+                else:
+                    input_folder = os.path.dirname(input_fname)
+                    fd, preview_fname = tempfile.mkstemp(
+                        prefix='.input.ms.preview.', dir=input_folder
+                    )
+                    os.close(fd)
+                    try:
+                        self.phagenio.write_input_file(filename=preview_fname)
+                        expected_digest = normalized_input_digest(preview_fname)
+                    finally:
+                        os.unlink(preview_fname)
                 cache_manifest = validate_phagen_cache(
                     input_fname,
                     expected_digest,
                     os.path.join(self.tmp_folder, 'output'),
+                    expected_precision=eff_ph_prec,
                 )
                 print('PHAGEN cache reused (verified manifest)', flush=True)
             except RuntimeError as error:
+                if explicit_reuse:
+                    raise
                 if manifest_exists:
                     LOGGER.warning(
                         "PHAGEN cache validation failed (%s); running PHAGEN fresh",
@@ -429,8 +458,51 @@ class _MSCALCULATOR(Calculator):
                     )
                 reuse_cache = False
                 cache_manifest = None
+
+        backend_req = getattr(self, 'backend', None)
+        ph_backend_req = getattr(self, 'phagen_backend', None)
+        gpu_mem_limit = getattr(self, 'gpu_memory_limit_mb', None)
+        ph_nthreads = (
+            self.nthreads
+            if getattr(self, '_nthreads_explicit', False)
+            else None
+        )
+        gp = getattr(self, 'global_parameters', None)
+        if (
+            backend_req in ('gpu', 'hybrid')
+            and gp is not None
+            and (
+                gp.spectroscopy != 'PED'
+                or gp.algorithm not in ('inversion', 'expansion')
+                or gp.spinpol
+            )
+        ):
+            raise ValueError('GPU backend supports non-spin-polarized PED only')
+
+        ph_params = getattr(self, 'phagen_parameters', None)
+        unsupported_reason = None
+        if ph_params is not None:
+            if ph_params.calctype not in ('xpd', 'xas', 'led'):
+                unsupported_reason = f'calctype={ph_params.calctype!r}'
+            elif ph_params.eikappr != 'no':
+                unsupported_reason = f'eikappr={ph_params.eikappr!r}'
+
+        ph_selected, ph_requested, ph_reason = select_phagen_backend(
+            backend_req,
+            gpu_memory_limit_mb=gpu_mem_limit,
+            use_cache=reuse_cache,
+            external_potential=(pot != 'muffin_tin'),
+            unsupported_reason=unsupported_reason,
+            phagen_backend=ph_backend_req,
+        )
+
         if not reuse_cache:
-            self.phagenio.write_input_file(filename=input_fname)
+            if formatted_input_content is not None and hasattr(self.phagenio, 'write_input_content'):
+                self.phagenio.write_input_content(
+                    filename=input_fname, content=formatted_input_content
+                )
+            else:
+                self.phagenio.write_input_file(filename=input_fname)
 
         # Write the external potential file
         if pot != 'muffin_tin':
@@ -442,6 +514,7 @@ class _MSCALCULATOR(Calculator):
 
         # The legacy path regenerates PHAGEN outputs on every calculation.
         # Reuse is explicit and requires a matching, hash-verified manifest.
+        native_stats = None
         os.chdir(os.path.join(self.tmp_folder, 'output'))
         try:
             if not reuse_cache:
@@ -450,19 +523,25 @@ class _MSCALCULATOR(Calculator):
                 )
                 if os.path.isfile(manifest_fname):
                     os.unlink(manifest_fname)
-                do_phagen()
+                with phagen_env(
+                    ph_selected,
+                    nthreads=ph_nthreads,
+                    gpu_memory_limit_mb=gpu_mem_limit,
+                    precision=eff_ph_prec,
+                ):
+                    do_phagen()
+                    native_stats = phagen_get_last_stats()
                 print('PHAGEN computed fresh (no reusable verified cache)', flush=True)
                 shutil.copy('clus/clus.out', 'cluster.clu')
                 shutil.copy('fort.35', 'tmatrix.tl')
                 shutil.copy('fort.55', 'tmatrix.rad')
                 try:
-                    write_phagen_cache_manifest(
+                    _, cache_manifest = write_phagen_cache_manifest(
                         input_fname, os.path.join(self.tmp_folder, 'output'),
                         producer_filename=phagen_library.__file__,
-                    )
-                    cache_manifest = validate_phagen_cache(
-                        input_fname, normalized_input_digest(input_fname),
-                        os.path.join(self.tmp_folder, 'output'),
+                        return_manifest=True,
+                        input_digest=formatted_input_digest,
+                        phagen_precision=eff_ph_prec,
                     )
                 except (RuntimeError, OSError) as error:
                     LOGGER.warning(
@@ -472,9 +551,50 @@ class _MSCALCULATOR(Calculator):
 
             self.phagenio.load_tl_file('tmatrix.tl')
             self.phagenio.load_cluster_file('cluster.clu')
-            self.phagenio.load_prototypical_atoms('div/molinpot3.out')
+            if hasattr(self.phagenio, 'schedule_prototypical_atoms'):
+                self.phagenio.schedule_prototypical_atoms('div/molinpot3.out')
+            else:
+                self.phagenio.load_prototypical_atoms('div/molinpot3.out')
         finally:
             os.chdir(self.init_folder)
+
+        if ph_selected == 'auto' and native_stats is not None:
+            resolved_bk = native_stats.get('backend_used')
+            if resolved_bk in ('cpu', 'gpu', 'hybrid'):
+                ph_selected = resolved_bk
+                tot_envs = native_stats['molpot_gpu_envs'] + native_stats['molpot_cpu_envs']
+                tot_tasks = native_stats['continuum_gpu_tasks'] + native_stats['continuum_cpu_tasks']
+                ph_reason = (
+                    f"smart auto -> {ph_selected} "
+                    f"(precision={eff_ph_prec}, envs={tot_envs}, tasks={tot_tasks})"
+                )
+
+        resources = getattr(self, 'resources', None)
+        if isinstance(resources, dict):
+            res_updates = dict(
+                phagen_time=time.time() - t0,
+                phagen_backend=ph_selected,
+                phagen_backend_requested=ph_requested,
+                phagen_backend_reason=ph_reason,
+                phagen_precision=eff_ph_prec,
+                phagen_prototypes=getattr(self.phagenio, 'nat', None),
+                phagen_cache_reused=bool(reuse_cache),
+                phagen_host_rss_mb=round(
+                    resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 2
+                ),
+            )
+            if native_stats is not None:
+                res_updates.update(
+                    phagen_native_backend=native_stats['backend_used'],
+                    phagen_molpot_gpu_envs=native_stats['molpot_gpu_envs'],
+                    phagen_molpot_cpu_envs=native_stats['molpot_cpu_envs'],
+                    phagen_continuum_gpu_tasks=native_stats['continuum_gpu_tasks'],
+                    phagen_continuum_cpu_tasks=native_stats['continuum_cpu_tasks'],
+                    phagen_gpu_vram_mb=(
+                        0.0 if ph_selected == 'cpu' else native_stats.get('gpu_vram_mb', 0.0)
+                    ),
+                )
+            resources.update(res_updates)
         return cache_manifest
 
 
@@ -510,13 +630,14 @@ class _MSCALCULATOR(Calculator):
                          self.global_parameters.algorithm == 'inversion')
             expansion = (self.global_parameters.spectroscopy == 'PED' and
                          self.global_parameters.algorithm == 'expansion')
-            if self.backend == 'gpu' and not (inversion or expansion):
+            spec_backend = 'gpu' if self.backend == 'hybrid' else self.backend
+            if spec_backend == 'gpu' and not (inversion or expansion):
                 raise ValueError('GPU backend supports non-spin-polarized PED only')
             if inversion:
                 order = max(sum(len(self.phagenio.tl[int(atom.get('proto_index')) - 1][ie])**2
                                 for atom in self.atoms) for ie in range(self.phagenio.ne))
                 nrhs = (get_li(self.spec_parameters.extra_level) + 2)**2
-                requested = self.backend
+                requested = spec_backend
                 precision = self.gpu_precision
                 if requested is None:
                     legacy_gpu = any(os.environ.get(name) == '1' for name in
@@ -541,7 +662,7 @@ class _MSCALCULATOR(Calculator):
                 )
                 rcut_param = self.calculation_parameters.bond_cutoff
                 exp_selected, exp_mode, exp_requested, exp_reason = select_expansion_backend(
-                    self.backend,
+                    spec_backend,
                     mode_param,
                     self.gpu_memory_limit_mb,
                     spinpol=self.global_parameters.spinpol,
@@ -750,9 +871,10 @@ class _MSCALCULATOR(Calculator):
 
         tl = self.phagenio.tl
         tl_threshold = self.tmatrix_parameters.get_parameter('tl_threshold')
-        if tl_threshold.value != None:
+        tl_threshold_val = tl_threshold.value
+        if tl_threshold_val is not None:
             LOGGER.debug("    applying tl_threshold to %s...",
-                         tl_threshold.value)
+                         tl_threshold_val)
             go_on = True
             while go_on:
                 go_on = False
@@ -761,50 +883,62 @@ class _MSCALCULATOR(Calculator):
                         last_tl = tl[ia][ie][-1, -2:]
                         # convert to complex
                         last_tl = last_tl[0] + last_tl[1] * 1j
-                        if np.abs(last_tl) < tl_threshold.value:
+                        if np.abs(last_tl) < tl_threshold_val:
                             # remove last line of tl
                             tl[ia][ie] = tl[ia][ie][:-1, :]
                             go_on = True
 
         max_tl = self.tmatrix_parameters.get_parameter('max_tl').value
         cluster = self.phagen_parameters.get_parameter('atoms').value
-        #proto_indices = cluster.get_array('proto_indices')
-        proto_indices = np.array(
-            [atom.get('proto_index') for atom in self.atoms])
 
-        if max_tl != None:
+        if max_tl is not None:
             LOGGER.debug("    applying max_tl: %s", max_tl)
-            for ia in range(self.phagenio.nat):
-                for ie in range(self.phagenio.ne):
-                    try:
-                        # for each set of tl:
-                        # 1. get the symbol of the prototipical atom
-                        j = np.where(proto_indices == ia+1)[0]
-                        symbol = cluster[j][0].symbol
-                        # 2. get the number of max tl allowed
-                        ntl = max_tl[symbol]
-                        # 3. reshape the tl set accordingly
-                        tl[ia][ie] = tl[ia][ie][:ntl, :]
-                    except KeyError:
-                        pass
-
-        self.phagenio.write_tl_file(
-            os.path.join(self.tmp_folder, 'output/tmatrix.tl'))
-
-        # Filtering changes integrity hashes, but never establishes a new producer.
-        try:
-            if source_manifest is not None:
-                write_derived_phagen_cache_manifest(
-                    os.path.join(self.tmp_folder, 'input/input.ms'),
-                    os.path.join(self.tmp_folder, 'output'),
-                    source_manifest,
-                    derivation,
-                )
-        except (RuntimeError, OSError) as error:
-            LOGGER.warning(
-                "PHAGEN table post-processing could not refresh its "
-                "verified cache: %s", error
+            proto_indices = (
+                self.atoms.get_array('proto_indices')
+                if self.atoms.has('proto_indices')
+                else np.ones(len(self.atoms), dtype=int)
             )
+            symbols = cluster.get_chemical_symbols()
+            proto_symbols = {}
+            for idx_atom, p_idx in enumerate(proto_indices.tolist()):
+                if p_idx not in proto_symbols:
+                    proto_symbols[p_idx] = symbols[idx_atom]
+            for ia in range(self.phagenio.nat):
+                symbol = proto_symbols.get(ia + 1)
+                if symbol is None:
+                    continue
+                try:
+                    ntl = max_tl[symbol]
+                except KeyError:
+                    continue
+                for ie in range(self.phagenio.ne):
+                    tl[ia][ie] = tl[ia][ie][:ntl, :]
+
+        needs_tl_rewrite = (
+            tl_threshold_val is not None
+            or max_tl is not None
+            or (source_manifest is not None and 'derivation' in source_manifest)
+        )
+        if needs_tl_rewrite:
+            self.phagenio.write_tl_file(
+                os.path.join(self.tmp_folder, 'output/tmatrix.tl'))
+
+            # Filtering changes integrity hashes, but never establishes a new producer.
+            try:
+                if source_manifest is not None:
+                    write_derived_phagen_cache_manifest(
+                        os.path.join(self.tmp_folder, 'input/input.ms'),
+                        os.path.join(self.tmp_folder, 'output'),
+                        source_manifest,
+                        derivation,
+                    )
+            except (RuntimeError, OSError) as error:
+                LOGGER.warning(
+                    "PHAGEN table post-processing could not refresh its "
+                    "verified cache: %s", error
+                )
+        elif hasattr(self.phagenio, 'compute_energies'):
+            self.phagenio.energies = self.phagenio.compute_energies()
 
         # update spec extra parameters here
         self.spec_parameters.set_parameter('extra_nat', self.phagenio.nat)
@@ -907,7 +1041,7 @@ class _PED(_MSCALCULATOR):
                  spinpol=False, folder='./calc', txt='-', nthreads=None,
                  blas_threads=None, backend=None, gpu_precision='refined',
                  gpu_memory_limit_mb=None, expansion_mode=None,
-                 bond_cutoff=None):
+                 bond_cutoff=None, phagen_precision=None, phagen_backend=None):
         _MSCALCULATOR.__init__(self, spectroscopy='PED', algorithm=algorithm,
                               polarization=polarization, dichroism=dichroism,
                               spinpol=spinpol, folder=folder, txt=txt,
@@ -915,7 +1049,9 @@ class _PED(_MSCALCULATOR):
                               backend=backend, gpu_precision=gpu_precision,
                               gpu_memory_limit_mb=gpu_memory_limit_mb,
                               expansion_mode=expansion_mode,
-                              bond_cutoff=bond_cutoff)
+                              bond_cutoff=bond_cutoff,
+                              phagen_precision=phagen_precision,
+                              phagen_backend=phagen_backend)
 
         self.iodata = iodata.Data('PED Simulation')
 
@@ -1296,13 +1432,16 @@ class _EIG(_MSCALCULATOR):
     def __init__(self, algorithm='inversion', polarization=None, dichroism=None,
                  spinpol=False, folder='./calc', txt='-', nthreads=1,
                  blas_threads=None, backend=None, gpu_precision='refined',
-                 gpu_memory_limit_mb=None):
+                 gpu_memory_limit_mb=None, phagen_precision=None,
+                 phagen_backend=None):
         _MSCALCULATOR.__init__(self, spectroscopy='EIG', algorithm=algorithm,
                                polarization=polarization, dichroism=dichroism,
                                spinpol=spinpol, folder=folder, txt=txt,
                                nthreads=nthreads, blas_threads=blas_threads,
                               backend=backend, gpu_precision=gpu_precision,
-                              gpu_memory_limit_mb=gpu_memory_limit_mb)
+                              gpu_memory_limit_mb=gpu_memory_limit_mb,
+                              phagen_precision=phagen_precision,
+                              phagen_backend=phagen_backend)
         if algorithm not in ('inversion', 'power'):
             LOGGER.error("Only the 'inversion' or the 'power' algorithms "
                          "are supported in EIG spectroscopy mode")
@@ -1395,12 +1534,16 @@ def MSSPEC(spectroscopy='PED', **kwargs):
     (sparse O(N Z K) GPU, default ``bond_cutoff=10.0`` A), as well as
     auto-dispatching ``'expansion'``, ``'expansion_factorised'``, and
     ``'expansion_factorised_sparse'``. Parameter overrides
-    ``backend='cpu'|'gpu'|'auto'``,
+    ``backend='cpu'|'gpu'|'auto'|'hybrid'``, ``phagen_backend='cpu'|'gpu'|'auto'|'hybrid'``,
+    ``phagen_precision='double'|'mixed'|'single'``,
     ``expansion_mode='factorised'|'factorised_full'|'factorised_sparse'|'unfactorised'|'enumeration'``,
     ``bond_cutoff`` (sparse neighbor cutoff in Angstroms, or ``0``/``None``
     for full-cluster all-pairs), ``nthreads``, and ``gpu_memory_limit_mb`` are
     also supported, and ``expansion_mode`` / ``bond_cutoff`` can be set on
-    ``calc.calculation_parameters``.
+    ``calc.calculation_parameters``. When ``phagen_backend='hybrid'`` (or
+    ``backend='hybrid'`` / ``'cpu+gpu'``), PHAGEN co-executes across CPU threads
+    and GPU simultaneously via dynamic two-ended work stealing (while PED
+    expansion/inversion uses ``gpu``).
     Native calculations are serialized within one process because Fortran units
     and configuration are process-wide.
 

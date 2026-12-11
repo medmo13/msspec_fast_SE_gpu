@@ -123,8 +123,16 @@ def resolve_ped_algorithm(algorithm, backend=None, expansion_mode=None, bond_cut
     if not isinstance(algorithm, str):
         raise ValueError('algorithm must be a string')
     alg_key = algorithm.strip().lower().replace('-', '_')
-    if backend not in (None, 'cpu', 'gpu', 'auto'):
-        raise ValueError("backend must be 'cpu', 'gpu' or 'auto'")
+    if backend is not None:
+        if not isinstance(backend, str):
+            raise ValueError("backend must be 'cpu', 'gpu', 'auto', or 'hybrid'")
+        bkey = backend.strip().lower()
+        if bkey in ('hybrid', 'cpu+gpu', 'coexec'):
+            backend = 'hybrid'
+        elif bkey in ('cpu', 'gpu', 'auto'):
+            backend = bkey
+        else:
+            raise ValueError("backend must be 'cpu', 'gpu', 'auto', or 'hybrid'")
     bond_cutoff = _validate_bond_cutoff(bond_cutoff)
     norm_mode = normalize_expansion_mode(expansion_mode)
 
@@ -151,9 +159,9 @@ def resolve_ped_algorithm(algorithm, backend=None, expansion_mode=None, bond_cut
             )
         eff_backend = preset_backend
     elif preset_mode in ('enumeration', 'unfactorised'):
-        if backend == 'gpu':
+        if backend in ('gpu', 'hybrid'):
             raise ValueError(
-                f"backend='gpu' is not supported with algorithm={algorithm!r}"
+                f"backend={backend!r} is not supported with algorithm={algorithm!r}"
             )
         eff_backend = 'cpu'
     elif preset_backend == 'auto':
@@ -213,9 +221,9 @@ def resolve_ped_algorithm(algorithm, backend=None, expansion_mode=None, bond_cut
         )
 
     # cutoff_policy == 'inherit' (algorithm='expansion')
-    if eff_backend == 'gpu' and norm_mode in ('unfactorised', 'enumeration'):
+    if eff_backend in ('gpu', 'hybrid') and norm_mode in ('unfactorised', 'enumeration'):
         raise ValueError(
-            "backend='gpu' with algorithm='expansion' requires "
+            f"backend={eff_backend!r} with algorithm='expansion' requires "
             "expansion_mode='factorised'"
         )
     if bond_cutoff is not None and bond_cutoff > 0.0 and norm_mode in ('unfactorised', 'enumeration'):
@@ -325,15 +333,17 @@ def select_expansion_backend(requested, expansion_mode=None,
     return 'gpu', mode, req, 'CUDA extension built and GPU device available'
 
 
-@contextmanager
-def omp_threads(num_threads):
-    """Temporarily set OpenMP max threads via libgomp and restore afterward."""
-    if num_threads is None:
-        yield
-        return
-    if isinstance(num_threads, bool) or not isinstance(num_threads, int) or num_threads < 1:
-        raise ValueError('nthreads must be a positive integer or None')
+_GOMP_API_CACHE = None
 
+
+def _get_gomp_api():
+    global _GOMP_API_CACHE
+    can_cache = (
+        getattr(ctypes.util.find_library, '__module__', '') == 'ctypes.util'
+        and getattr(ctypes.CDLL, '__module__', '') == 'ctypes'
+    )
+    if can_cache and _GOMP_API_CACHE is not None:
+        return _GOMP_API_CACHE
     lib_name = ctypes.util.find_library('gomp')
     if lib_name is None:
         raise RuntimeError('nthreads requires a libgomp runtime library')
@@ -344,6 +354,22 @@ def omp_threads(num_threads):
     set_threads = lib.omp_set_num_threads
     set_threads.argtypes = [ctypes.c_int]
     set_threads.restype = None
+    api = (lib, get_threads, set_threads)
+    if can_cache:
+        _GOMP_API_CACHE = api
+    return api
+
+
+@contextmanager
+def omp_threads(num_threads):
+    """Temporarily set OpenMP max threads via libgomp and restore afterward."""
+    if num_threads is None:
+        yield
+        return
+    if isinstance(num_threads, bool) or not isinstance(num_threads, int) or num_threads < 1:
+        raise ValueError('nthreads must be a positive integer or None')
+
+    _lib, get_threads, set_threads = _get_gomp_api()
 
     previous = get_threads()
     set_threads(num_threads)
