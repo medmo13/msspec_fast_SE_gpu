@@ -34,6 +34,60 @@ constexpr int kLamTileMax = 16;
 // Angular detector projection tuning constants
 constexpr int kProjThreads = 128;  // 4 warps per angle
 
+constexpr int kInfBfsDist = 1000000;
+
+int prefix_count(const std::vector<int>& p, int d, int fallback) {
+    if (p.empty()) return fallback;
+    if (d < 0) return 0;
+    return (d < (int)p.size()) ? p[d] : p.back();
+}
+
+void compute_bfs_distances_sparse(
+    int nl, int n_edges, int iatl_c,
+    const int* h_in_off, const int* h_edge_src,
+    std::vector<int>& dist) {
+    dist.assign(nl, kInfBfsDist);
+    if (nl <= 0 || n_edges <= 0 || iatl_c < 0 || iatl_c >= nl) return;
+
+    std::vector<int> out_deg(nl, 0);
+    for (int e = 0; e < n_edges; ++e) {
+        const int s = h_edge_src[e];
+        if (s >= 0 && s < nl) out_deg[s]++;
+    }
+    std::vector<int> out_off(nl + 1, 0);
+    for (int i = 0; i < nl; ++i) {
+        out_off[i + 1] = out_off[i] + out_deg[i];
+    }
+    std::vector<int> out_dst(out_off[nl]);
+    std::vector<int> cursor = out_off;
+    for (int j = 0; j < nl; ++j) {
+        const int e_beg = h_in_off[j];
+        const int e_end = h_in_off[j + 1];
+        for (int e = e_beg; e < e_end; ++e) {
+            const int s = h_edge_src[e];
+            if (s >= 0 && s < nl) {
+                out_dst[cursor[s]++] = j;
+            }
+        }
+    }
+
+    std::vector<int> q;
+    q.reserve(nl);
+    dist[iatl_c] = 0;
+    q.push_back(iatl_c);
+    for (size_t qh = 0; qh < q.size(); ++qh) {
+        const int u = q[qh];
+        const int nd = dist[u] + 1;
+        for (int idx = out_off[u]; idx < out_off[u + 1]; ++idx) {
+            const int v = out_dst[idx];
+            if (dist[v] > nd) {
+                dist[v] = nd;
+                q.push_back(v);
+            }
+        }
+    }
+}
+
 struct OutTile {
     int u;
     int start;
@@ -64,6 +118,7 @@ struct GpuEdgeState {
     int km = 0;
     int lmxa = 0;
     int nl = 0;
+    int nl_orig = 0;
     int n_edges = 0;
     int nui = 0;
     int nuo = 0;
@@ -79,10 +134,17 @@ struct GpuEdgeState {
     int use_grouped = 0;
     int low_vram_2buf = 0;
     int has_stepped = 0;
+    int bfs_prune = 0;
+    int max_kord = 0;
     int num_tiles = 0;
     int npairs = 0;
     float thr = 0.0f;
     float phr = 0.0f;
+
+    std::vector<int> out_tile_prefix;
+    std::vector<int> in_jb_prefix;
+    std::vector<int> out_jb_prefix;
+    std::vector<int> new_to_old;
 
     char* d_arena = nullptr;
     size_t arena_bytes = 0;
@@ -209,18 +271,48 @@ void cleanup_device() {
 
     g_st.active = 0;
     g_st.is_sparse = 0;
+    g_st.nl_orig = 0;
     g_st.n_edges = 0;
     g_st.use_grouped = 0;
     g_st.low_vram_2buf = 0;
     g_st.has_stepped = 0;
+    g_st.bfs_prune = 0;
+    g_st.max_kord = 0;
     g_st.num_tiles = 0;
     g_st.npairs = 0;
+    g_st.out_tile_prefix.clear();
+    g_st.in_jb_prefix.clear();
+    g_st.out_jb_prefix.clear();
+    g_st.new_to_old.clear();
 }
 
 bool check_cuda(cudaError_t err, const char* what) {
     if (err == cudaSuccess) return true;
     std::fprintf(stderr, "EDGEDP GPU error (%s): %s\n", what, cudaGetErrorString(err));
     return false;
+}
+
+static int copy_w_to_host_uncompact(const cuFloatComplex* d_buf, float* h_out, const char* tag) {
+    const size_t atom_elems = (size_t)g_st.nr * g_st.km;
+    const size_t atom_bytes = atom_elems * sizeof(cuFloatComplex);
+    if (!g_st.is_sparse || g_st.nl == g_st.nl_orig || g_st.new_to_old.empty()) {
+        return check_cuda(cudaMemcpy(h_out, d_buf, (size_t)g_st.nl * atom_bytes, cudaMemcpyDeviceToHost), tag);
+    }
+    const size_t compact_elems = (size_t)g_st.nl * atom_elems;
+    std::vector<cuFloatComplex> tmp(compact_elems);
+    if (compact_elems > 0 &&
+        !check_cuda(cudaMemcpy(tmp.data(), d_buf, compact_elems * sizeof(cuFloatComplex), cudaMemcpyDeviceToHost), tag)) {
+        return 0;
+    }
+    std::memset(h_out, 0, (size_t)g_st.nl_orig * atom_bytes);
+    for (int a = 0; a < g_st.nl; ++a) {
+        const int orig_u = g_st.new_to_old[a];
+        std::memcpy(
+            h_out + (size_t)orig_u * atom_elems * 2,
+            tmp.data() + (size_t)a * atom_elems,
+            atom_bytes);
+    }
+    return 1;
 }
 
 __device__ __forceinline__ cuDoubleComplex dmul(cuDoubleComplex a, cuDoubleComplex b) {
@@ -2357,9 +2449,12 @@ void build_jblock_schedule_host(
 
 void build_out_tiles_sparse_host(
     int n_edges, int nuo, const int* h_edge_src, const int* h_edge_uout,
-    std::vector<int2>& pair_je, std::vector<OutTile>& tiles) {
+    const std::vector<int>* bfs_dist,
+    std::vector<int2>& pair_je, std::vector<OutTile>& tiles,
+    std::vector<int>* tile_prefix) {
     pair_je.clear();
     tiles.clear();
+    if (tile_prefix != nullptr) tile_prefix->clear();
     if (n_edges <= 0 || nuo <= 0) return;
 
     std::vector<int> counts(nuo, 0);
@@ -2382,21 +2477,67 @@ void build_out_tiles_sparse_host(
         }
     }
 
+    if (bfs_dist != nullptr) {
+        for (int u = 0; u < nuo; ++u) {
+            if (counts[u] > 1) {
+                std::sort(pair_je.begin() + offsets[u], pair_je.begin() + offsets[u + 1],
+                          [&](const int2& a, const int2& b) {
+                              return (*bfs_dist)[a.x] < (*bfs_dist)[b.x];
+                          });
+            }
+        }
+    }
+
+    std::vector<int> tile_min_d;
     tiles.reserve((size_t)nuo + (size_t)offsets[nuo] / kGroupTileP + 16);
+    if (bfs_dist != nullptr) tile_min_d.reserve((size_t)nuo + (size_t)offsets[nuo] / kGroupTileP + 16);
+
     for (int u = 0; u < nuo; ++u) {
         const int start = offsets[u];
         const int cnt = counts[u];
         for (int off = 0; off < cnt; off += kGroupTileP) {
+            if (bfs_dist != nullptr) {
+                const int md = (*bfs_dist)[pair_je[start + off].x];
+                if (md >= kInfBfsDist) break; // sorted ascending; remaining chunks are unreachable
+                tile_min_d.push_back(md);
+            }
             const int chunk = (cnt - off < kGroupTileP) ? (cnt - off) : kGroupTileP;
             tiles.push_back(OutTile{u, start + off, chunk});
+        }
+    }
+
+    if (bfs_dist != nullptr && !tiles.empty()) {
+        std::vector<int> perm(tiles.size());
+        for (size_t i = 0; i < tiles.size(); ++i) perm[i] = (int)i;
+        std::sort(perm.begin(), perm.end(), [&](int a, int b) {
+            if (tile_min_d[a] != tile_min_d[b]) return tile_min_d[a] < tile_min_d[b];
+            return tiles[a].u < tiles[b].u;
+        });
+        std::vector<OutTile> sorted_tiles(tiles.size());
+        int max_d = 0;
+        for (size_t i = 0; i < perm.size(); ++i) {
+            sorted_tiles[i] = tiles[perm[i]];
+            if (tile_min_d[perm[i]] > max_d) max_d = tile_min_d[perm[i]];
+        }
+        tiles.swap(sorted_tiles);
+        if (tile_prefix != nullptr) {
+            tile_prefix->assign(max_d + 1, 0);
+            for (int p : perm) {
+                (*tile_prefix)[tile_min_d[p]]++;
+            }
+            for (int d = 1; d <= max_d; ++d) {
+                (*tile_prefix)[d] += (*tile_prefix)[d - 1];
+            }
         }
     }
 }
 
 void build_jblock_schedule_sparse_host(
     int nl, int nu, int n_edges, const int* h_in_off, const int* h_edge_u,
-    JBlockScheduleHost& out) {
+    const std::vector<int>* bfs_dist,
+    JBlockScheduleHost& out, std::vector<int>* jb_prefix) {
     out = JBlockScheduleHost{};
+    if (jb_prefix != nullptr) jb_prefix->clear();
     if (nl <= 0 || nu <= 0 || n_edges <= 0) return;
 
     uint32_t sample_mask = 0;
@@ -2451,80 +2592,178 @@ void build_jblock_schedule_sparse_host(
     }
 
     // Greedy partitioning into blocks of <= kJB using touched_j to stay O(N + M)
-    const int num_blocks = (nl + kJB - 1) / kJB;
     const int max_u_deg = (nl * 85) / 100 + 1;
-    out.num_blocks = num_blocks;
-    out.jb_j.assign((size_t)num_blocks * kJB, -1);
-    out.jb_in_off.assign((size_t)num_blocks * kJB, -1);
-    out.jb_range.resize(num_blocks);
-
     std::vector<uint8_t> used(nl, 0);
     std::vector<int> score(nl, 0);
     std::vector<int> touched_j;
     touched_j.reserve(nl);
 
-    int b_idx = 0;
-    int next_unused = 0;
-    for (int seed = 0; seed < nl; ++seed) {
-        if (used[seed]) continue;
-        used[seed] = 1;
-        out.jb_j[(size_t)b_idx * kJB + 0] = seed;
-        out.jb_in_off[(size_t)b_idx * kJB + 0] = h_in_off[seed];
-
-        touched_j.clear();
-        for (int idx = j_offsets[seed]; idx < j_offsets[seed + 1]; ++idx) {
-            const int u = j_u[idx];
-            const int ub = u_offsets[u];
-            const int ue = u_offsets[u + 1];
-            if (ue - ub > max_u_deg) continue;
-            for (int k = ub; k < ue; ++k) {
-                const int j2 = u_j[k];
-                if (!used[j2]) {
-                    if (score[j2] == 0) touched_j.push_back(j2);
-                    score[j2]++;
-                }
+    if (bfs_dist != nullptr) {
+        std::vector<int> order_j;
+        order_j.reserve(nl);
+        int max_d = 0;
+        for (int j = 0; j < nl; ++j) {
+            const int d = (*bfs_dist)[j];
+            if (d < kInfBfsDist) {
+                order_j.push_back(j);
+                if (d > max_d) max_d = d;
             }
         }
+        std::sort(order_j.begin(), order_j.end(), [&](int a, int b) {
+            if ((*bfs_dist)[a] != (*bfs_dist)[b]) return (*bfs_dist)[a] < (*bfs_dist)[b];
+            return a < b;
+        });
 
-        int top_cnt = 0;
-        int top_j[kJB - 1];
-        int top_s[kJB - 1];
-        int min_idx = 0;
-        for (int j2 : touched_j) {
-            const int sc = score[j2];
-            score[j2] = 0;
-            if (top_cnt < kJB - 1) {
-                top_j[top_cnt] = j2;
-                top_s[top_cnt] = sc;
-                if (top_cnt == 0 || sc < top_s[min_idx]) min_idx = top_cnt;
-                top_cnt++;
-            } else if (sc > top_s[min_idx]) {
-                top_j[min_idx] = j2;
-                top_s[min_idx] = sc;
-                min_idx = 0;
-                for (int t = 1; t < kJB - 1; ++t) {
-                    if (top_s[t] < top_s[min_idx]) min_idx = t;
+        out.jb_j.reserve((size_t)((order_j.size() / kJB) + max_d + 2) * kJB);
+        out.jb_in_off.reserve((size_t)((order_j.size() / kJB) + max_d + 2) * kJB);
+        std::vector<int> block_d;
+        block_d.reserve(order_j.size() / kJB + max_d + 2);
+
+        size_t next_pos = 0;
+        for (size_t si = 0; si < order_j.size(); ++si) {
+            const int seed = order_j[si];
+            if (used[seed]) continue;
+            const int d_seed = (*bfs_dist)[seed];
+            used[seed] = 1;
+            const int b_idx = (int)block_d.size();
+            block_d.push_back(d_seed);
+            out.jb_j.resize((size_t)(b_idx + 1) * kJB, -1);
+            out.jb_in_off.resize((size_t)(b_idx + 1) * kJB, -1);
+            out.jb_j[(size_t)b_idx * kJB + 0] = seed;
+            out.jb_in_off[(size_t)b_idx * kJB + 0] = h_in_off[seed];
+
+            touched_j.clear();
+            for (int idx = j_offsets[seed]; idx < j_offsets[seed + 1]; ++idx) {
+                const int u = j_u[idx];
+                const int ub = u_offsets[u];
+                const int ue = u_offsets[u + 1];
+                if (ue - ub > max_u_deg) continue;
+                for (int k = ub; k < ue; ++k) {
+                    const int j2 = u_j[k];
+                    if (!used[j2] && (*bfs_dist)[j2] == d_seed) {
+                        if (score[j2] == 0) touched_j.push_back(j2);
+                        score[j2]++;
+                    }
                 }
             }
-        }
-        for (int t = 0; t < top_cnt; ++t) {
-            const int j2 = top_j[t];
-            used[j2] = 1;
-            out.jb_j[(size_t)b_idx * kJB + 1 + t] = j2;
-            out.jb_in_off[(size_t)b_idx * kJB + 1 + t] = h_in_off[j2];
-        }
-        while (top_cnt < kJB - 1 && next_unused < nl) {
-            while (next_unused < nl && used[next_unused]) next_unused++;
-            if (next_unused < nl) {
-                const int j2 = next_unused++;
+
+            int top_cnt = 0;
+            int top_j[kJB - 1];
+            int top_s[kJB - 1];
+            int min_idx = 0;
+            for (int j2 : touched_j) {
+                const int sc = score[j2];
+                score[j2] = 0;
+                if (top_cnt < kJB - 1) {
+                    top_j[top_cnt] = j2;
+                    top_s[top_cnt] = sc;
+                    if (top_cnt == 0 || sc < top_s[min_idx]) min_idx = top_cnt;
+                    top_cnt++;
+                } else if (sc > top_s[min_idx]) {
+                    top_j[min_idx] = j2;
+                    top_s[min_idx] = sc;
+                    min_idx = 0;
+                    for (int t = 1; t < kJB - 1; ++t) {
+                        if (top_s[t] < top_s[min_idx]) min_idx = t;
+                    }
+                }
+            }
+            for (int t = 0; t < top_cnt; ++t) {
+                const int j2 = top_j[t];
+                used[j2] = 1;
+                out.jb_j[(size_t)b_idx * kJB + 1 + t] = j2;
+                out.jb_in_off[(size_t)b_idx * kJB + 1 + t] = h_in_off[j2];
+            }
+            if (next_pos <= si) next_pos = si + 1;
+            while (top_cnt < kJB - 1 && next_pos < order_j.size()) {
+                const int j2 = order_j[next_pos];
+                if ((*bfs_dist)[j2] != d_seed) break;
+                next_pos++;
+                if (used[j2]) continue;
                 used[j2] = 1;
                 out.jb_j[(size_t)b_idx * kJB + 1 + top_cnt] = j2;
                 out.jb_in_off[(size_t)b_idx * kJB + 1 + top_cnt] = h_in_off[j2];
                 top_cnt++;
             }
         }
-        b_idx++;
+        out.num_blocks = (int)block_d.size();
+        out.jb_range.resize(out.num_blocks);
+        if (jb_prefix != nullptr) {
+            jb_prefix->assign(max_d + 1, 0);
+            for (int d : block_d) (*jb_prefix)[d]++;
+            for (int d = 1; d <= max_d; ++d) (*jb_prefix)[d] += (*jb_prefix)[d - 1];
+        }
+    } else {
+        const int num_blocks = (nl + kJB - 1) / kJB;
+        out.num_blocks = num_blocks;
+        out.jb_j.assign((size_t)num_blocks * kJB, -1);
+        out.jb_in_off.assign((size_t)num_blocks * kJB, -1);
+        out.jb_range.resize(num_blocks);
+
+        int b_idx = 0;
+        int next_unused = 0;
+        for (int seed = 0; seed < nl; ++seed) {
+            if (used[seed]) continue;
+            used[seed] = 1;
+            out.jb_j[(size_t)b_idx * kJB + 0] = seed;
+            out.jb_in_off[(size_t)b_idx * kJB + 0] = h_in_off[seed];
+
+            touched_j.clear();
+            for (int idx = j_offsets[seed]; idx < j_offsets[seed + 1]; ++idx) {
+                const int u = j_u[idx];
+                const int ub = u_offsets[u];
+                const int ue = u_offsets[u + 1];
+                if (ue - ub > max_u_deg) continue;
+                for (int k = ub; k < ue; ++k) {
+                    const int j2 = u_j[k];
+                    if (!used[j2]) {
+                        if (score[j2] == 0) touched_j.push_back(j2);
+                        score[j2]++;
+                    }
+                }
+            }
+
+            int top_cnt = 0;
+            int top_j[kJB - 1];
+            int top_s[kJB - 1];
+            int min_idx = 0;
+            for (int j2 : touched_j) {
+                const int sc = score[j2];
+                score[j2] = 0;
+                if (top_cnt < kJB - 1) {
+                    top_j[top_cnt] = j2;
+                    top_s[top_cnt] = sc;
+                    if (top_cnt == 0 || sc < top_s[min_idx]) min_idx = top_cnt;
+                    top_cnt++;
+                } else if (sc > top_s[min_idx]) {
+                    top_j[min_idx] = j2;
+                    top_s[min_idx] = sc;
+                    min_idx = 0;
+                    for (int t = 1; t < kJB - 1; ++t) {
+                        if (top_s[t] < top_s[min_idx]) min_idx = t;
+                    }
+                }
+            }
+            for (int t = 0; t < top_cnt; ++t) {
+                const int j2 = top_j[t];
+                used[j2] = 1;
+                out.jb_j[(size_t)b_idx * kJB + 1 + t] = j2;
+                out.jb_in_off[(size_t)b_idx * kJB + 1 + t] = h_in_off[j2];
+            }
+            while (top_cnt < kJB - 1 && next_unused < nl) {
+                while (next_unused < nl && used[next_unused]) next_unused++;
+                if (next_unused < nl) {
+                    const int j2 = next_unused++;
+                    used[j2] = 1;
+                    out.jb_j[(size_t)b_idx * kJB + 1 + top_cnt] = j2;
+                    out.jb_in_off[(size_t)b_idx * kJB + 1 + top_cnt] = h_in_off[j2];
+                    top_cnt++;
+                }
+            }
+            b_idx++;
+        }
     }
+    const int num_blocks = out.num_blocks;
 
     // Pass 2: build compact (u, local_edge_offset[0..kJB-1]) list per j_block
     std::vector<int> u_head(nu, -1);
@@ -2676,13 +2915,17 @@ int launch_incoming_jblock_sparse(
     int nr, int nlam, int km,
     const cuFloatComplex* d_src, const cuFloatComplex* d_factor,
     const cuFloatComplex* d_scale, const JBlockDev& jb,
-    cuFloatComplex* d_dst) {
+    cuFloatComplex* d_dst, int active_blocks = -1) {
+    const int nb = (active_blocks >= 0 && active_blocks < jb.num_blocks)
+                       ? active_blocks
+                       : jb.num_blocks;
+    if (nb <= 0) return 1;
     const int lam_tile = (nlam <= 1) ? 1 : ((nlam < kLamTileMax) ? nlam : kLamTileMax);
     const int tile_k = (km <= 128) ? 128 : 192;
     const int row_tile = (nr <= 3) ? 3 : 6;
     const int grid_k = (km + tile_k - 1) / tile_k;
     const int grid_r = (nr + row_tile - 1) / row_tile;
-    const dim3 grid(jb.num_blocks, grid_k, grid_r);
+    const dim3 grid(nb, grid_k, grid_r);
     const int threads = kJGroups * tile_k;
     const size_t sh_cplx = (size_t)lam_tile * tile_k + (size_t)kJB * lam_tile * row_tile;
     const size_t sh_meta = (size_t)(2 * kJB + kJBatchEntries) * sizeof(int) +
@@ -3240,7 +3483,7 @@ int edgedp_gpu_init_sparse(
     const float* h_dk, const float* h_tlk,
     const int* h_in_off, const int* h_edge_src, const int* h_edge_uin,
     const int* h_edge_uout, const int* h_emit_uin, const int* h_aty,
-    const float* h_s1, double max_gb) {
+    const float* h_s1, double max_gb, int ndif) {
     cleanup_device();
     if (nl <= 0 || n_edges <= 0) return 0;
 
@@ -3261,36 +3504,152 @@ int edgedp_gpu_init_sparse(
     const int w_mu = 2 * n_mu_m + 1;
     const int h_nu = n_nu_m + 1;
 
-    const double avg_out_reuse = (nuo > 0) ? (double)n_edges / (double)nuo : 0.0;
-    const double avg_in_reuse = (nui > 0) ? (double)n_edges / (double)nui : 0.0;
+    int bfs_prune = 1;
+    if (const char* env_bfs = std::getenv("MSSPEC_EDGEDP_BFS_PRUNE")) {
+        if (env_bfs[0] == '0') bfs_prune = 0;
+    }
+    if (iatl_c < 0 || iatl_c >= nl) bfs_prune = 0;
+
+    std::vector<int> bfs_dist;
+    if (bfs_prune) {
+        compute_bfs_distances_sparse(nl, n_edges, iatl_c, h_in_off, h_edge_src, bfs_dist);
+    }
+
+    int nl_w = nl;
+    int n_edges_w = n_edges;
+    int max_deg_in_w = max_deg_in;
+    int iatl_w = iatl_c;
+    const int* w_in_off = h_in_off;
+    const int* w_edge_src = h_edge_src;
+    const int* w_edge_uin = h_edge_uin;
+    const int* w_edge_uout = h_edge_uout;
+    const int* w_emit_uin = h_emit_uin;
+    const int* w_aty = h_aty;
+    const float* w_s1 = h_s1;
+    const std::vector<int>* w_bfs = bfs_prune ? &bfs_dist : nullptr;
+
+    std::vector<int> old_to_new, new_to_old;
+    std::vector<int> in_off_act, edge_src_act, edge_uin_act, edge_uout_act;
+    std::vector<int> emit_uin_act, aty_act, bfs_dist_act;
+    std::vector<float> s1_act;
+
+    if (bfs_prune && ndif >= 2) {
+        old_to_new.assign(nl, -1);
+        new_to_old.reserve(nl);
+        for (int u = 0; u < nl; ++u) {
+            if (bfs_dist[u] <= ndif) {
+                old_to_new[u] = (int)new_to_old.size();
+                new_to_old.push_back(u);
+            }
+        }
+        const int nl_act = (int)new_to_old.size();
+        int n_edges_act = 0;
+        if (nl_act > 0) {
+            for (int a = 0; a < nl_act; ++a) {
+                const int old_u = new_to_old[a];
+                for (int e = h_in_off[old_u]; e < h_in_off[old_u + 1]; ++e) {
+                    const int src = h_edge_src[e];
+                    if (src >= 0 && src < nl && bfs_dist[src] < ndif) {
+                        ++n_edges_act;
+                    }
+                }
+            }
+        }
+        if (nl_act > 0 && n_edges_act > 0 && (nl_act < nl || n_edges_act < n_edges)) {
+            in_off_act.assign(nl_act + 1, 0);
+            edge_src_act.reserve(n_edges_act);
+            edge_uin_act.reserve(n_edges_act);
+            edge_uout_act.reserve(n_edges_act);
+            emit_uin_act.resize(nl_act);
+            aty_act.resize(nl_act);
+            bfs_dist_act.resize(nl_act);
+            const size_t s1_atom_floats = (size_t)nlam * nr * 2;
+            s1_act.resize((size_t)nl_act * s1_atom_floats);
+            max_deg_in_w = 0;
+            for (int a = 0; a < nl_act; ++a) {
+                const int old_u = new_to_old[a];
+                in_off_act[a] = (int)edge_src_act.size();
+                for (int e = h_in_off[old_u]; e < h_in_off[old_u + 1]; ++e) {
+                    const int src = h_edge_src[e];
+                    if (src >= 0 && src < nl && bfs_dist[src] < ndif) {
+                        edge_src_act.push_back(old_to_new[src]);
+                        edge_uin_act.push_back(h_edge_uin[e]);
+                        edge_uout_act.push_back(h_edge_uout[e]);
+                    }
+                }
+                const int cur_deg = (int)edge_src_act.size() - in_off_act[a];
+                if (cur_deg > max_deg_in_w) max_deg_in_w = cur_deg;
+                emit_uin_act[a] = h_emit_uin[old_u];
+                aty_act[a] = h_aty[old_u];
+                bfs_dist_act[a] = bfs_dist[old_u];
+                std::memcpy(
+                    s1_act.data() + (size_t)a * s1_atom_floats,
+                    h_s1 + (size_t)old_u * s1_atom_floats,
+                    s1_atom_floats * sizeof(float));
+            }
+            in_off_act[nl_act] = (int)edge_src_act.size();
+
+            nl_w = nl_act;
+            n_edges_w = n_edges_act;
+            iatl_w = old_to_new[iatl_c];
+            w_in_off = in_off_act.data();
+            w_edge_src = edge_src_act.data();
+            w_edge_uin = edge_uin_act.data();
+            w_edge_uout = edge_uout_act.data();
+            w_emit_uin = emit_uin_act.data();
+            w_aty = aty_act.data();
+            w_s1 = s1_act.data();
+            w_bfs = &bfs_dist_act;
+        } else {
+            new_to_old.clear();
+        }
+    }
+
+    const double avg_out_reuse = (nuo > 0) ? (double)n_edges_w / (double)nuo : 0.0;
+    const double avg_in_reuse = (nui > 0) ? (double)n_edges_w / (double)nui : 0.0;
     int use_grouped = (avg_out_reuse >= 4.0 && nuo > 0) ? 1 : 0;
-    const int use_jb_in = (avg_in_reuse >= 4.0 && nui > 0 && max_deg_in <= 32767) ? 1 : 0;
-    const int use_jb_out = (avg_out_reuse >= 4.0 && nuo > 0 && max_deg_in <= 32767) ? 1 : 0;
+    const int use_jb_in = (avg_in_reuse >= 4.0 && nui > 0 && max_deg_in_w <= 32767) ? 1 : 0;
+    const int use_jb_out = (avg_out_reuse >= 4.0 && nuo > 0 && max_deg_in_w <= 32767) ? 1 : 0;
 
     std::vector<int2> pair_je;
     std::vector<OutTile> tiles;
+    std::vector<int> out_tile_prefix;
     if (use_grouped) {
-        build_out_tiles_sparse_host(n_edges, nuo, h_edge_src, h_edge_uout, pair_je, tiles);
-        if (tiles.empty()) use_grouped = 0;
+        build_out_tiles_sparse_host(
+            n_edges_w, nuo, w_edge_src, w_edge_uout,
+            w_bfs,
+            pair_je, tiles,
+            bfs_prune ? &out_tile_prefix : nullptr);
+        if (tiles.empty() && !bfs_prune) use_grouped = 0;
     }
 
     JBlockScheduleHost in_jb_h;
+    std::vector<int> in_jb_prefix;
     if (use_jb_in) {
-        build_jblock_schedule_sparse_host(nl, nui, n_edges, h_in_off, h_edge_uin, in_jb_h);
+        build_jblock_schedule_sparse_host(
+            nl_w, nui, n_edges_w, w_in_off, w_edge_uin,
+            w_bfs,
+            in_jb_h,
+            bfs_prune ? &in_jb_prefix : nullptr);
     }
     JBlockScheduleHost out_jb_h;
+    std::vector<int> out_jb_prefix;
     if (use_jb_out) {
-        build_jblock_schedule_sparse_host(nl, nuo, n_edges, h_in_off, h_edge_uout, out_jb_h);
+        build_jblock_schedule_sparse_host(
+            nl_w, nuo, n_edges_w, w_in_off, w_edge_uout,
+            w_bfs,
+            out_jb_h,
+            bfs_prune ? &out_jb_prefix : nullptr);
     }
 
     GpuEdgeState tmp_st{};
     const size_t arena_3buf = layout_sparse_arena(
-        nullptr, 0, pf_ord_on, use_grouped, nr, nlam, km, nl, n_edges, nui, nuo, nprot,
+        nullptr, 0, pf_ord_on, use_grouped, nr, nlam, km, nl_w, n_edges_w, nui, nuo, nprot,
         cfd, w_mu, h_nu, pair_je.size(), tiles.size(),
         in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st);
     const size_t arena_2buf = (pf_ord_on == 0)
         ? layout_sparse_arena(
-            nullptr, 1, 0, use_grouped, nr, nlam, km, nl, n_edges, nui, nuo, nprot,
+            nullptr, 1, 0, use_grouped, nr, nlam, km, nl_w, n_edges_w, nui, nuo, nprot,
             cfd, w_mu, h_nu, pair_je.size(), tiles.size(),
             in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st)
         : 0;
@@ -3332,7 +3691,7 @@ int edgedp_gpu_init_sparse(
     }
     g_st.arena_bytes = arena_bytes;
     layout_sparse_arena(
-        g_st.d_arena, low_vram_2buf, pf_ord_on, use_grouped, nr, nlam, km, nl, n_edges, nui, nuo, nprot,
+        g_st.d_arena, low_vram_2buf, pf_ord_on, use_grouped, nr, nlam, km, nl_w, n_edges_w, nui, nuo, nprot,
         cfd, w_mu, h_nu, pair_je.size(), tiles.size(),
         in_jb_h, use_jb_in, out_jb_h, use_jb_out, g_st);
 
@@ -3341,12 +3700,13 @@ int edgedp_gpu_init_sparse(
     g_st.nlam = nlam;
     g_st.km = km;
     g_st.lmxa = lmxa;
-    g_st.nl = nl;
-    g_st.n_edges = n_edges;
+    g_st.nl = nl_w;
+    g_st.nl_orig = nl;
+    g_st.n_edges = n_edges_w;
     g_st.nui = nui;
     g_st.nuo = nuo;
     g_st.nprot = nprot;
-    g_st.iatl_c = iatl_c;
+    g_st.iatl_c = iatl_w;
     g_st.ispher = ispher;
     g_st.pf_no = pf_no;
     g_st.pf_ord_on = pf_ord_on;
@@ -3357,10 +3717,16 @@ int edgedp_gpu_init_sparse(
     g_st.use_grouped = use_grouped;
     g_st.low_vram_2buf = low_vram_2buf;
     g_st.has_stepped = 0;
+    g_st.bfs_prune = bfs_prune;
+    g_st.max_kord = 0;
     g_st.num_tiles = (int)tiles.size();
     g_st.npairs = (int)pair_je.size();
     g_st.thr = thr;
     g_st.phr = phr;
+    g_st.out_tile_prefix.swap(out_tile_prefix);
+    g_st.in_jb_prefix.swap(in_jb_prefix);
+    g_st.out_jb_prefix.swap(out_jb_prefix);
+    g_st.new_to_old.swap(new_to_old);
 
     g_st.in_jb.enabled = (use_jb_in && in_jb_h.num_blocks > 0) ? 1 : 0;
     g_st.in_jb.num_blocks = in_jb_h.num_blocks;
@@ -3373,23 +3739,36 @@ int edgedp_gpu_init_sparse(
     const size_t sz_finu = (size_t)nui * nlam * km * sizeof(cuFloatComplex);
     const size_t sz_foutu = (size_t)nuo * nlam * km * sizeof(cuFloatComplex);
     const size_t sz_dk = (size_t)nprot * km * sizeof(cuFloatComplex);
-    const size_t sz_s1 = (size_t)nl * nlam * nr * sizeof(cuFloatComplex);
-    const size_t sz_aty = (size_t)nl * sizeof(int);
+    const size_t sz_s1 = (size_t)nl_w * nlam * nr * sizeof(cuFloatComplex);
+    const size_t sz_aty = (size_t)nl_w * sizeof(int);
     const size_t sz_cf = (size_t)cfd * cfd * cfd * sizeof(float);
     const size_t sz_exp2d = (size_t)cfd * cfd * sizeof(float);
     const size_t sz_lbd = (size_t)w_mu * h_nu * sizeof(int);
+    const size_t sz_state = (size_t)n_edges_w * nlam * nr * sizeof(cuFloatComplex);
+    const size_t sz_w = (size_t)nl_w * nr * km * sizeof(cuFloatComplex);
+
+    if (bfs_prune) {
+        if ((sz_state > 0 && !check_cuda(cudaMemset(g_st.d_sold, 0, sz_state), "memset d_sold_sp")) ||
+            (sz_state > 0 && !check_cuda(cudaMemset(g_st.d_snew, 0, sz_state), "memset d_snew_sp")) ||
+            (sz_w > 0 && !check_cuda(cudaMemset(g_st.d_w, 0, sz_w), "memset d_w_sp")) ||
+            (!low_vram_2buf && sz_state > 0 && !check_cuda(cudaMemset(g_st.d_q, 0, sz_state), "memset d_q_sp")) ||
+            (low_vram_2buf && sz_w > 0 && !check_cuda(cudaMemset(g_st.d_tau_acc, 0, sz_w), "memset d_tau_acc_sp"))) {
+            cleanup_device();
+            return 0;
+        }
+    }
 
     if ((sz_finu > 0 && !check_cuda(cudaMemset(g_st.d_finu, 0, sz_finu), "memset d_finu_sp")) ||
         (sz_foutu > 0 && !check_cuda(cudaMemset(g_st.d_foutu, 0, sz_foutu), "memset d_foutu_sp")) ||
         !check_cuda(cudaMemcpy(g_st.d_dk, h_dk, sz_dk, cudaMemcpyHostToDevice), "cpy dk_sp") ||
         !check_cuda(cudaMemcpy(g_st.d_tlk, h_tlk, sz_dk, cudaMemcpyHostToDevice), "cpy tlk_sp") ||
-        !check_cuda(cudaMemcpy(g_st.d_s1, h_s1, sz_s1, cudaMemcpyHostToDevice), "cpy s1_sp") ||
-        !check_cuda(cudaMemcpy(g_st.d_aty, h_aty, sz_aty, cudaMemcpyHostToDevice), "cpy aty_sp") ||
-        !check_cuda(cudaMemcpy(g_st.d_in_off, h_in_off, (size_t)(nl + 1) * sizeof(int), cudaMemcpyHostToDevice), "cpy in_off") ||
-        !check_cuda(cudaMemcpy(g_st.d_edge_src, h_edge_src, (size_t)n_edges * sizeof(int), cudaMemcpyHostToDevice), "cpy edge_src") ||
-        !check_cuda(cudaMemcpy(g_st.d_edge_uin, h_edge_uin, (size_t)n_edges * sizeof(int), cudaMemcpyHostToDevice), "cpy edge_uin") ||
-        !check_cuda(cudaMemcpy(g_st.d_edge_uout, h_edge_uout, (size_t)n_edges * sizeof(int), cudaMemcpyHostToDevice), "cpy edge_uout") ||
-        !check_cuda(cudaMemcpy(g_st.d_emit_uin, h_emit_uin, (size_t)nl * sizeof(int), cudaMemcpyHostToDevice), "cpy emit_uin") ||
+        !check_cuda(cudaMemcpy(g_st.d_s1, w_s1, sz_s1, cudaMemcpyHostToDevice), "cpy s1_sp") ||
+        !check_cuda(cudaMemcpy(g_st.d_aty, w_aty, sz_aty, cudaMemcpyHostToDevice), "cpy aty_sp") ||
+        !check_cuda(cudaMemcpy(g_st.d_in_off, w_in_off, (size_t)(nl_w + 1) * sizeof(int), cudaMemcpyHostToDevice), "cpy in_off") ||
+        !check_cuda(cudaMemcpy(g_st.d_edge_src, w_edge_src, (size_t)n_edges_w * sizeof(int), cudaMemcpyHostToDevice), "cpy edge_src") ||
+        !check_cuda(cudaMemcpy(g_st.d_edge_uin, w_edge_uin, (size_t)n_edges_w * sizeof(int), cudaMemcpyHostToDevice), "cpy edge_uin") ||
+        !check_cuda(cudaMemcpy(g_st.d_edge_uout, w_edge_uout, (size_t)n_edges_w * sizeof(int), cudaMemcpyHostToDevice), "cpy edge_uout") ||
+        !check_cuda(cudaMemcpy(g_st.d_emit_uin, w_emit_uin, (size_t)nl_w * sizeof(int), cudaMemcpyHostToDevice), "cpy emit_uin") ||
         !check_cuda(cudaMemcpy(g_st.d_cf, h_cf, sz_cf, cudaMemcpyHostToDevice), "cpy cf_sp") ||
         !check_cuda(cudaMemcpy(g_st.d_expr, h_expr, sz_exp2d, cudaMemcpyHostToDevice), "cpy expr_sp") ||
         !check_cuda(cudaMemcpy(g_st.d_expf, h_expf, sz_exp2d, cudaMemcpyHostToDevice), "cpy expf_sp") ||
@@ -3524,13 +3903,23 @@ int edgedp_gpu_init_sparse(
 
     cudaDeviceProp prop{};
     cudaGetDeviceProperties(&prop, 0);
+    char bfs_tag[96] = "";
+    if (g_st.bfs_prune) {
+        if (!g_st.new_to_old.empty()) {
+            std::snprintf(bfs_tag, sizeof(bfs_tag), " [bfs-prune %d/%d atoms, %d/%d edges]",
+                          g_st.nl, g_st.nl_orig, g_st.n_edges, n_edges);
+        } else {
+            std::snprintf(bfs_tag, sizeof(bfs_tag), " [bfs-prune]");
+        }
+    }
     std::printf(
-        "EDGEDP GPU: %s (%.1f MB VRAM of %.1f MB free, %s outgoing%s + %s incoming%s, gpu_bonds %.2f ms)\n",
+        "EDGEDP GPU: %s (%.1f MB VRAM of %.1f MB free, %s outgoing%s + %s incoming%s%s, gpu_bonds %.2f ms)\n",
         prop.name, arena_bytes / 1e6, free_b / 1e6,
         g_st.use_grouped ? "bond-grouped" : "W-cached",
         g_st.use_grouped ? "" : " fallback",
         g_st.in_jb.enabled ? "jblock" : "direct",
         g_st.low_vram_2buf ? " [2-buf low-VRAM] [sparse]" : " [sparse]",
+        bfs_tag,
         ms_bonds);
 
     g_st.active = 1;
@@ -3552,6 +3941,7 @@ int edgedp_gpu_step_v2(
     g_st.has_stepped = 1;
 
     if (g_st.is_sparse) {
+        if (kord > g_st.max_kord) g_st.max_kord = kord;
         if (kord == 2) {
             const size_t sh_bytes = (size_t)nlam * kRowTile * sizeof(cuFloatComplex);
             kernel_incoming_order2_sparse<<<grid_in, in_threads, sh_bytes>>>(
@@ -3562,8 +3952,11 @@ int edgedp_gpu_step_v2(
                 return 0;
             }
         } else if (g_st.in_jb.enabled) {
+            const int active_in = g_st.bfs_prune
+                ? prefix_count(g_st.in_jb_prefix, kord - 1, g_st.in_jb.num_blocks)
+                : g_st.in_jb.num_blocks;
             if (!launch_incoming_jblock_sparse(nr, nlam, km, g_st.d_sold, g_st.d_finu,
-                                               g_st.d_dk, g_st.in_jb, g_st.d_w)) {
+                                               g_st.d_dk, g_st.in_jb, g_st.d_w, active_in)) {
                 cleanup_device();
                 return 0;
             }
@@ -3576,14 +3969,19 @@ int edgedp_gpu_step_v2(
         }
 
         if (g_st.use_grouped) {
-            const dim3 grid_out(g_st.num_tiles, grid_r);
-            kernel_outgoing_bond_grouped_sparse<<<grid_out, kGroupThreads>>>(
-                nr, nlam, km, g_st.num_tiles, init_q, wren_re, wren_im,
-                g_st.d_w, g_st.d_foutu, g_st.d_pair_jl, g_st.d_out_tiles,
-                g_st.d_snew, g_st.d_q);
-            if (!check_cuda(cudaGetLastError(), "kernel_outgoing_bond_grouped_sparse")) {
-                cleanup_device();
-                return 0;
+            const int active_tiles = g_st.bfs_prune
+                ? prefix_count(g_st.out_tile_prefix, kord - 1, g_st.num_tiles)
+                : g_st.num_tiles;
+            if (active_tiles > 0) {
+                const dim3 grid_out(active_tiles, grid_r);
+                kernel_outgoing_bond_grouped_sparse<<<grid_out, kGroupThreads>>>(
+                    nr, nlam, km, active_tiles, init_q, wren_re, wren_im,
+                    g_st.d_w, g_st.d_foutu, g_st.d_pair_jl, g_st.d_out_tiles,
+                    g_st.d_snew, g_st.d_q);
+                if (!check_cuda(cudaGetLastError(), "kernel_outgoing_bond_grouped_sparse")) {
+                    cleanup_device();
+                    return 0;
+                }
             }
         } else {
             const dim3 grid_out((g_st.n_edges + 3) / 4, grid_r);
@@ -3598,9 +3996,12 @@ int edgedp_gpu_step_v2(
         }
 
         if ((flush_ord && g_st.d_mflush != nullptr && h_tau_ord != nullptr) || g_st.low_vram_2buf) {
+            const int active_out = g_st.bfs_prune
+                ? prefix_count(g_st.out_jb_prefix, kord, g_st.out_jb.num_blocks)
+                : g_st.out_jb.num_blocks;
             const int ok_fl = g_st.out_jb.enabled
                 ? launch_incoming_jblock_sparse(nr, nlam, km, g_st.d_snew, g_st.d_mflush,
-                                                g_st.d_tlk, g_st.out_jb, g_st.d_w)
+                                                g_st.d_tlk, g_st.out_jb, g_st.d_w, active_out)
                 : launch_incoming_sparse(nr, nlam, km, nl, g_st.d_snew, g_st.d_mflush,
                                          g_st.d_tlk, g_st.d_in_off, g_st.d_edge_uout, g_st.d_w);
             if (!ok_fl) {
@@ -3608,8 +4009,7 @@ int edgedp_gpu_step_v2(
                 return 0;
             }
             if (flush_ord && h_tau_ord != nullptr) {
-                const size_t sz_w = (size_t)nl * nr * km * sizeof(cuFloatComplex);
-                if (!check_cuda(cudaMemcpy(h_tau_ord, g_st.d_w, sz_w, cudaMemcpyDeviceToHost), "cpy tau_ord_sp")) {
+                if (!copy_w_to_host_uncompact(g_st.d_w, h_tau_ord, "cpy tau_ord_sp")) {
                     cleanup_device();
                     return 0;
                 }
@@ -3726,16 +4126,17 @@ int edgedp_gpu_flush_tau(float* h_tau_add) {
     const int nuo = g_st.nuo;
     const int cfd = 2 * g_st.nl_m - 1;
     const int w_mu = 2 * g_st.n_mu_m + 1;
-    const size_t sz_w = (size_t)nl * nr * km * sizeof(cuFloatComplex);
+    const int nl_host = (g_st.is_sparse && g_st.nl_orig > 0) ? g_st.nl_orig : nl;
+    const size_t sz_w_host = (size_t)nl_host * nr * km * sizeof(cuFloatComplex);
 
     if (!g_st.has_stepped) {
-        std::memset(h_tau_add, 0, sz_w);
+        std::memset(h_tau_add, 0, sz_w_host);
         cleanup_device();
         return 1;
     }
 
     if (g_st.low_vram_2buf) {
-        if (!check_cuda(cudaMemcpy(h_tau_add, g_st.d_tau_acc, sz_w, cudaMemcpyDeviceToHost), "cpy tau_acc")) {
+        if (!copy_w_to_host_uncompact(g_st.d_tau_acc, h_tau_add, "cpy tau_acc")) {
             cleanup_device();
             return 0;
         }
@@ -3778,10 +4179,13 @@ int edgedp_gpu_flush_tau(float* h_tau_add) {
         }
     }
 
+    const int active_flush_out = (g_st.is_sparse && g_st.bfs_prune)
+        ? prefix_count(g_st.out_jb_prefix, g_st.max_kord, g_st.out_jb.num_blocks)
+        : -1;
     const int ok_fl = g_st.is_sparse
         ? (g_st.out_jb.enabled
             ? launch_incoming_jblock_sparse(nr, nlam, km, g_st.d_q, d_mf_ptr,
-                                            g_st.d_tlk, g_st.out_jb, g_st.d_w)
+                                            g_st.d_tlk, g_st.out_jb, g_st.d_w, active_flush_out)
             : launch_incoming_sparse(nr, nlam, km, nl, g_st.d_q, d_mf_ptr,
                                      g_st.d_tlk, g_st.d_in_off, g_st.d_edge_uout, g_st.d_w))
         : (g_st.out_jb.enabled
@@ -3794,7 +4198,7 @@ int edgedp_gpu_flush_tau(float* h_tau_add) {
         return 0;
     }
 
-    if (!check_cuda(cudaMemcpy(h_tau_add, g_st.d_w, sz_w, cudaMemcpyDeviceToHost), "cpy tau_add")) {
+    if (!copy_w_to_host_uncompact(g_st.d_w, h_tau_add, "cpy tau_add")) {
         cleanup_device();
         return 0;
     }
