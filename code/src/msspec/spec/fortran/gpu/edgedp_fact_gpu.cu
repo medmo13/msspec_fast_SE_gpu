@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <queue>
 #include <utility>
 #include <vector>
 
@@ -83,6 +85,64 @@ void compute_bfs_distances_sparse(
             if (dist[v] > nd) {
                 dist[v] = nd;
                 q.push_back(v);
+            }
+        }
+    }
+}
+
+void compute_dijkstra_sparse(
+    int nl, int n_edges, int iatl_c,
+    const int* h_in_off, const int* h_edge_src, const int* h_edge_uout,
+    const float* h_out_rr, const float* h_out_rho, int use_opt_depth,
+    std::vector<float>& dist) {
+    constexpr float kInfDist = 1.0e30f;
+    dist.assign(nl, kInfDist);
+    if (nl <= 0 || n_edges <= 0 || iatl_c < 0 || iatl_c >= nl) return;
+
+    std::vector<int> out_deg(nl, 0);
+    for (int e = 0; e < n_edges; ++e) {
+        const int s = h_edge_src[e];
+        if (s >= 0 && s < nl) out_deg[s]++;
+    }
+    std::vector<int> out_off(nl + 1, 0);
+    for (int i = 0; i < nl; ++i) {
+        out_off[i + 1] = out_off[i] + out_deg[i];
+    }
+    std::vector<int> out_dst(out_off[nl]);
+    std::vector<float> out_w(out_off[nl]);
+    std::vector<int> cursor = out_off;
+    for (int j = 0; j < nl; ++j) {
+        const int e_beg = h_in_off[j];
+        const int e_end = h_in_off[j + 1];
+        for (int e = e_beg; e < e_end; ++e) {
+            const int s = h_edge_src[e];
+            if (s >= 0 && s < nl) {
+                const int uo = h_edge_uout[e];
+                const float w = use_opt_depth
+                    ? std::fmax(0.0f, h_out_rho[2 * (size_t)uo + 1])
+                    : std::fmax(0.0f, h_out_rr[uo]);
+                const int pos = cursor[s]++;
+                out_dst[pos] = j;
+                out_w[pos] = w;
+            }
+        }
+    }
+
+    using NodeDist = std::pair<float, int>;
+    std::priority_queue<NodeDist, std::vector<NodeDist>, std::greater<NodeDist>> pq;
+    dist[iatl_c] = 0.0f;
+    pq.push({0.0f, iatl_c});
+    while (!pq.empty()) {
+        const float d = pq.top().first;
+        const int u = pq.top().second;
+        pq.pop();
+        if (d > dist[u]) continue;
+        for (int idx = out_off[u]; idx < out_off[u + 1]; ++idx) {
+            const int v = out_dst[idx];
+            const float nd = d + out_w[idx];
+            if (nd < dist[v]) {
+                dist[v] = nd;
+                pq.push({nd, v});
             }
         }
     }
@@ -3515,6 +3575,27 @@ int edgedp_gpu_init_sparse(
         compute_bfs_distances_sparse(nl, n_edges, iatl_c, h_in_off, h_edge_src, bfs_dist);
     }
 
+    float opt_tau = 0.0f;
+    if (const char* env_tau = std::getenv("MSSPEC_EDGEDP_OPT_TAU")) {
+        const float v = std::strtof(env_tau, nullptr);
+        if (v > 0.0f) opt_tau = v;
+    }
+    float lmax_cut = 0.0f;
+    if (const char* env_lmax = std::getenv("MSSPEC_EDGEDP_LMAX")) {
+        const float v = std::strtof(env_lmax, nullptr);
+        if (v > 0.0f) lmax_cut = v;
+    }
+
+    std::vector<float> opt_dist, phys_dist;
+    if (bfs_prune && ndif >= 2 && opt_tau > 0.0f) {
+        compute_dijkstra_sparse(nl, n_edges, iatl_c, h_in_off, h_edge_src, h_edge_uout,
+                                h_out_rr, h_out_rho, 1, opt_dist);
+    }
+    if (bfs_prune && ndif >= 2 && lmax_cut > 0.0f) {
+        compute_dijkstra_sparse(nl, n_edges, iatl_c, h_in_off, h_edge_src, h_edge_uout,
+                                h_out_rr, h_out_rho, 0, phys_dist);
+    }
+
     int nl_w = nl;
     int n_edges_w = n_edges;
     int max_deg_in_w = max_deg_in;
@@ -3537,21 +3618,36 @@ int edgedp_gpu_init_sparse(
         old_to_new.assign(nl, -1);
         new_to_old.reserve(nl);
         for (int u = 0; u < nl; ++u) {
-            if (bfs_dist[u] <= ndif) {
+            const bool ok_bfs = (bfs_dist[u] <= ndif);
+            const bool ok_opt = (opt_tau <= 0.0f) || (opt_dist[u] <= opt_tau);
+            const bool ok_lmax = (lmax_cut <= 0.0f) || (phys_dist[u] <= lmax_cut);
+            if (ok_bfs && ok_opt && ok_lmax) {
                 old_to_new[u] = (int)new_to_old.size();
                 new_to_old.push_back(u);
             }
         }
         const int nl_act = (int)new_to_old.size();
+        auto keep_edge = [&](int e) -> bool {
+            const int src = h_edge_src[e];
+            if (src < 0 || src >= nl) return false;
+            if (bfs_dist[src] >= ndif || old_to_new[src] < 0) return false;
+            const int uo = h_edge_uout[e];
+            if (opt_tau > 0.0f) {
+                const float w_opt = std::fmax(0.0f, h_out_rho[2 * (size_t)uo + 1]);
+                if (opt_dist[src] + w_opt > opt_tau) return false;
+            }
+            if (lmax_cut > 0.0f) {
+                const float w_rr = std::fmax(0.0f, h_out_rr[uo]);
+                if (phys_dist[src] + w_rr > lmax_cut) return false;
+            }
+            return true;
+        };
         int n_edges_act = 0;
         if (nl_act > 0) {
             for (int a = 0; a < nl_act; ++a) {
                 const int old_u = new_to_old[a];
                 for (int e = h_in_off[old_u]; e < h_in_off[old_u + 1]; ++e) {
-                    const int src = h_edge_src[e];
-                    if (src >= 0 && src < nl && bfs_dist[src] < ndif) {
-                        ++n_edges_act;
-                    }
+                    if (keep_edge(e)) ++n_edges_act;
                 }
             }
         }
@@ -3570,9 +3666,8 @@ int edgedp_gpu_init_sparse(
                 const int old_u = new_to_old[a];
                 in_off_act[a] = (int)edge_src_act.size();
                 for (int e = h_in_off[old_u]; e < h_in_off[old_u + 1]; ++e) {
-                    const int src = h_edge_src[e];
-                    if (src >= 0 && src < nl && bfs_dist[src] < ndif) {
-                        edge_src_act.push_back(old_to_new[src]);
+                    if (keep_edge(e)) {
+                        edge_src_act.push_back(old_to_new[h_edge_src[e]]);
                         edge_uin_act.push_back(h_edge_uin[e]);
                         edge_uout_act.push_back(h_edge_uout[e]);
                     }
@@ -3903,13 +3998,21 @@ int edgedp_gpu_init_sparse(
 
     cudaDeviceProp prop{};
     cudaGetDeviceProperties(&prop, 0);
-    char bfs_tag[96] = "";
+    char bfs_tag[160] = "";
     if (g_st.bfs_prune) {
+        char opt_sub[64] = "";
+        if (opt_tau > 0.0f && lmax_cut > 0.0f) {
+            std::snprintf(opt_sub, sizeof(opt_sub), " opt-tau=%.2f lmax=%.1fA", opt_tau, lmax_cut);
+        } else if (opt_tau > 0.0f) {
+            std::snprintf(opt_sub, sizeof(opt_sub), " opt-tau=%.2f", opt_tau);
+        } else if (lmax_cut > 0.0f) {
+            std::snprintf(opt_sub, sizeof(opt_sub), " lmax=%.1fA", lmax_cut);
+        }
         if (!g_st.new_to_old.empty()) {
-            std::snprintf(bfs_tag, sizeof(bfs_tag), " [bfs-prune %d/%d atoms, %d/%d edges]",
-                          g_st.nl, g_st.nl_orig, g_st.n_edges, n_edges);
+            std::snprintf(bfs_tag, sizeof(bfs_tag), " [bfs-prune %d/%d atoms, %d/%d edges%s]",
+                          g_st.nl, g_st.nl_orig, g_st.n_edges, n_edges, opt_sub);
         } else {
-            std::snprintf(bfs_tag, sizeof(bfs_tag), " [bfs-prune]");
+            std::snprintf(bfs_tag, sizeof(bfs_tag), " [bfs-prune%s]", opt_sub);
         }
     }
     std::printf(
