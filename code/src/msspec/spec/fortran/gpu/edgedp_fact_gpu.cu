@@ -3275,36 +3275,35 @@ int edgedp_gpu_init_v2(
         nullptr, 0, pf_ord_on, use_grouped, nr, nlam, km, nl, nui, nuo, nprot,
         cfd, w_mu, h_nu, pair_jl.size(), tiles.size(),
         in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st);
-    const size_t arena_2buf = (pf_ord_on == 0)
-        ? layout_state_arena(
-            nullptr, 1, 0, use_grouped, nr, nlam, km, nl, nui, nuo, nprot,
-            cfd, w_mu, h_nu, pair_jl.size(), tiles.size(),
-            in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st)
-        : 0;
+    const size_t arena_2buf = layout_state_arena(
+        nullptr, 1, pf_ord_on, use_grouped, nr, nlam, km, nl, nui, nuo, nprot,
+        cfd, w_mu, h_nu, pair_jl.size(), tiles.size(),
+        in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st);
     const size_t reserve_b = 128ULL * 1024ULL * 1024ULL;
 
-    if (max_gb > 0.0 && (double)arena_3buf > max_gb * 1e9) {
+    int low_vram_2buf = (pf_ord_on != 0) ? 1 : 0;
+    size_t arena_bytes = (pf_ord_on != 0) ? arena_2buf : arena_3buf;
+
+    if (max_gb > 0.0 && (double)arena_bytes > max_gb * 1e9) {
         std::printf("EDGEDP GPU: needs %.1f MB, exceeds MSSPEC_EDGEDP_GPU_MAXGB=%.3f GB; falling back to CPU\n",
-                    arena_3buf / 1e6, max_gb);
+                    arena_bytes / 1e6, max_gb);
         return 0;
     }
 
-    if (arena_3buf + reserve_b > free_b && g_proj_pool.d_arena != nullptr) {
+    if (arena_bytes + reserve_b > free_b && g_proj_pool.d_arena != nullptr) {
         cleanup_proj_pool();
         if (!check_cuda(cudaMemGetInfo(&free_b, &total_b), "cudaMemGetInfo_retry")) {
             return 0;
         }
     }
 
-    int low_vram_2buf = 0;
-    size_t arena_bytes = arena_3buf;
-    if (arena_3buf + reserve_b > free_b) {
+    if (arena_bytes + reserve_b > free_b) {
         if (pf_ord_on == 0 && max_gb <= 0.0 && (arena_2buf + reserve_b <= free_b)) {
             low_vram_2buf = 1;
             arena_bytes = arena_2buf;
         } else {
             std::printf("EDGEDP GPU: needs %.1f MB (+128 MB reserve), free VRAM %.1f MB; falling back to CPU\n",
-                        arena_3buf / 1e6, free_b / 1e6);
+                        arena_bytes / 1e6, free_b / 1e6);
             return 0;
         }
     }
@@ -3742,34 +3741,32 @@ int edgedp_gpu_init_sparse(
         nullptr, 0, pf_ord_on, use_grouped, nr, nlam, km, nl_w, n_edges_w, nui, nuo, nprot,
         cfd, w_mu, h_nu, pair_je.size(), tiles.size(),
         in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st);
-    const size_t arena_2buf = (pf_ord_on == 0)
-        ? layout_sparse_arena(
-            nullptr, 1, 0, use_grouped, nr, nlam, km, nl_w, n_edges_w, nui, nuo, nprot,
-            cfd, w_mu, h_nu, pair_je.size(), tiles.size(),
-            in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st)
-        : 0;
+    const size_t arena_2buf = layout_sparse_arena(
+        nullptr, 1, pf_ord_on, use_grouped, nr, nlam, km, nl_w, n_edges_w, nui, nuo, nprot,
+        cfd, w_mu, h_nu, pair_je.size(), tiles.size(),
+        in_jb_h, use_jb_in, out_jb_h, use_jb_out, tmp_st);
     const size_t reserve_b = 128ULL * 1024ULL * 1024ULL;
 
-    int low_vram_2buf = 0;
-    size_t arena_bytes = arena_3buf;
+    int low_vram_2buf = (pf_ord_on != 0) ? 1 : 0;
+    size_t arena_bytes = (pf_ord_on != 0) ? arena_2buf : arena_3buf;
 
-    if (arena_3buf + reserve_b > free_b && g_proj_pool.d_arena != nullptr) {
+    if (arena_bytes + reserve_b > free_b && g_proj_pool.d_arena != nullptr) {
         cleanup_proj_pool();
         if (!check_cuda(cudaMemGetInfo(&free_b, &total_b), "cudaMemGetInfo_sp_retry")) {
             return 0;
         }
     }
 
-    const bool over_cap3 = (max_gb > 0.0 && (double)arena_3buf > max_gb * 1e9);
-    const bool over_vram3 = (arena_3buf + reserve_b > free_b);
-    if (over_cap3 || over_vram3) {
+    const bool over_cap = (max_gb > 0.0 && (double)arena_bytes > max_gb * 1e9);
+    const bool over_vram = (arena_bytes + reserve_b > free_b);
+    if (over_cap || over_vram) {
         const bool ok_cap2 = (max_gb <= 0.0 || (double)arena_2buf <= max_gb * 1e9);
         const bool ok_vram2 = (arena_2buf + reserve_b <= free_b);
         if (pf_ord_on == 0 && ok_cap2 && ok_vram2) {
             low_vram_2buf = 1;
             arena_bytes = arena_2buf;
         } else {
-            if (over_cap3) {
+            if (over_cap) {
                 std::printf("EDGEDP GPU: sparse needs %.1f MB (2-buf %.1f MB), exceeds MSSPEC_EDGEDP_GPU_MAXGB=%.3f GB; falling back to CPU\n",
                             arena_3buf / 1e6, arena_2buf / 1e6, max_gb);
             } else {
@@ -4179,7 +4176,7 @@ int edgedp_gpu_step_v2(
         }
     }
 
-    if (flush_ord && g_st.d_mflush != nullptr && g_st.d_ido_T != nullptr && h_tau_ord != nullptr) {
+    if ((flush_ord && g_st.d_mflush != nullptr && g_st.d_ido_T != nullptr && h_tau_ord != nullptr) || g_st.low_vram_2buf) {
         const int ok_fl = g_st.out_jb.enabled
             ? launch_incoming_jblock(nr, nlam, km, nl, g_st.d_snew, g_st.d_mflush,
                                      g_st.d_tlk, g_st.out_jb, g_st.d_w)
@@ -4189,28 +4186,22 @@ int edgedp_gpu_step_v2(
             cleanup_device();
             return 0;
         }
-        const size_t sz_w = (size_t)nl * nr * km * sizeof(cuFloatComplex);
-        if (!check_cuda(cudaMemcpy(h_tau_ord, g_st.d_w, sz_w, cudaMemcpyDeviceToHost), "cpy tau_ord")) {
-            cleanup_device();
-            return 0;
+        if (flush_ord && h_tau_ord != nullptr) {
+            const size_t sz_w = (size_t)nl * nr * km * sizeof(cuFloatComplex);
+            if (!check_cuda(cudaMemcpy(h_tau_ord, g_st.d_w, sz_w, cudaMemcpyDeviceToHost), "cpy tau_ord")) {
+                cleanup_device();
+                return 0;
+            }
         }
-    } else if (g_st.low_vram_2buf) {
-        const int ok_fl = g_st.out_jb.enabled
-            ? launch_incoming_jblock(nr, nlam, km, nl, g_st.d_snew, g_st.d_mflush,
-                                     g_st.d_tlk, g_st.out_jb, g_st.d_w)
-            : launch_incoming_step(nr, nlam, km, nl, g_st.d_snew, g_st.d_mflush,
-                                   g_st.d_tlk, g_st.d_ido_T, g_st.d_w);
-        if (!ok_fl) {
-            cleanup_device();
-            return 0;
-        }
-        const size_t n_w_elems = (size_t)nl * nr * km;
-        const int acc_blocks = (int)((n_w_elems + 255) / 256);
-        kernel_accum_tau<<<acc_blocks, 256>>>(
-            n_w_elems, init_q, wren_re, wren_im, g_st.d_w, g_st.d_tau_acc);
-        if (!check_cuda(cudaGetLastError(), "kernel_accum_tau")) {
-            cleanup_device();
-            return 0;
+        if (g_st.low_vram_2buf) {
+            const size_t n_w_elems = (size_t)nl * nr * km;
+            const int acc_blocks = (int)((n_w_elems + 255) / 256);
+            kernel_accum_tau<<<acc_blocks, 256>>>(
+                n_w_elems, init_q, wren_re, wren_im, g_st.d_w, g_st.d_tau_acc);
+            if (!check_cuda(cudaGetLastError(), "kernel_accum_tau")) {
+                cleanup_device();
+                return 0;
+            }
         }
     }
 
