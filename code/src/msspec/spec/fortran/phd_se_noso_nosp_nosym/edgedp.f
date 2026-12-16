@@ -3488,7 +3488,7 @@ C  GPU sparse fast path
         IF(GPU_IOS.NE.0) GPUMAXGB=0.D0
       ENDIF
       GPUOK=.FALSE.
-      IF(STORE.AND.USEGPU) THEN
+      IF(USEGPU) THEN
         ALLOCATE(ATY_C(NL),IN_OFF_C(NL+1),E_SRC_C(N_EDGES),
      &    E_UIN_C(N_EDGES),E_UOUT_C(N_EDGES))
         IATL_C=-1_C_INT

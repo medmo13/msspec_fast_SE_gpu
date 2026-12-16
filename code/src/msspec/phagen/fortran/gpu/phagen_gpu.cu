@@ -2360,8 +2360,8 @@ __global__ void kernel_vxc_ref(
 }
 
 constexpr int kVxcChebPanels = 64;
-constexpr int kVxcChebNodes = 8;
-constexpr int kVxcChebMaxRefine = 4;
+constexpr int kVxcChebNodes = 12;
+constexpr int kVxcChebMaxRefine = 16;
 constexpr int kVxcChebSub = 8;
 constexpr double kVxcChebRsMin = 1.0e-4;
 constexpr double kVxcChebRsMax = 16.0;
@@ -2419,7 +2419,7 @@ __device__ __forceinline__ bool eval_hl_cheb_d(
     const double two_t = 2.0 * t;
     double b1 = 0.0, b2 = 0.0;
     #pragma unroll
-    for (int k = 7; k >= 1; --k) {
+    for (int k = kVxcChebNodes - 1; k >= 1; --k) {
         const double b0 = __ldg(&c[k]) + two_t * b1 - b2;
         b2 = b1;
         b1 = b0;
@@ -2454,7 +2454,7 @@ __device__ __forceinline__ bool eval_hl_cheb_f32(
     const float two_t = 2.0f * t;
     float b1 = 0.0f, b2 = 0.0f;
     #pragma unroll
-    for (int k = 7; k >= 1; --k) {
+    for (int k = kVxcChebNodes - 1; k >= 1; --k) {
         const float b0 = static_cast<float>(__ldg(&c[k])) + two_t * b1 - b2;
         b2 = b1;
         b1 = b0;

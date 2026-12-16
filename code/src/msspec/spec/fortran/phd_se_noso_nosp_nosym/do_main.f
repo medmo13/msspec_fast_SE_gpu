@@ -1442,7 +1442,7 @@ CST   9  FORMAT(3X,F9.4,1X,F9.4,5X,E12.6,5X,E12.6)
      &ACE)')
   49  FORMAT(/////,'########## END OF THE ', 'POLAR PHOTOELECTRON DIFFRA
      &CTION CALCULATION ##########')
-  50  FORMAT(///,22X,'THE CLUSTER IS COMPOSED OF ',I2,' PLANES :')
+  50  FORMAT(///,22X,'THE CLUSTER IS COMPOSED OF ',I6,' PLANES :')
   51  FORMAT(/////,'##########                END OF THE ', 'EXAFS CALCU
      &LATION                ##########')
   52  FORMAT(/////,'########## END OF THE ', 'AZIMUTHAL PHOTOELECTRON DI

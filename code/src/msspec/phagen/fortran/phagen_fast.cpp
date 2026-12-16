@@ -2133,15 +2133,15 @@ struct NaturalLogSpline {
     }
 };
 
-// Self-certifying 64-panel degree-7 Chebyshev-Clenshaw Hedin-Lundqvist V_xc evaluator (IDEA-068)
+// Self-certifying 64-panel degree-11 Chebyshev-Clenshaw Hedin-Lundqvist V_xc evaluator (IDEA-068)
 constexpr int VXC_CHEB_PANELS = 64;
-constexpr int VXC_CHEB_NODES = 8;
-constexpr int VXC_CHEB_MAX_REFINE = 4;
+constexpr int VXC_CHEB_NODES = 12;
+constexpr int VXC_CHEB_MAX_REFINE = 16;
 constexpr int VXC_CHEB_SUB = 8;
 constexpr double VXC_CHEB_RS_MIN = 1.0e-4;
 constexpr double VXC_CHEB_RS_MAX = 16.0;
-constexpr double VXC_CHEB_BUILD_EPS = 1.0e-8;
-constexpr double VXC_CHEB_TAU_CERT = 1.0e-5;
+constexpr double VXC_CHEB_BUILD_EPS = 1.0e-11;
+constexpr double VXC_CHEB_TAU_CERT = 1.0e-9;
 
 inline thread_local int g_vxc_cheb_override = -1;
 
@@ -2173,7 +2173,7 @@ inline double eval_hl_dimless_d(double rsp, double eken, double a_hl, double eps
 inline double clenshaw8_d(double t, const double *c) {
     const double two_t = 2.0 * t;
     double b1 = 0.0, b2 = 0.0;
-    for (int k = 7; k >= 1; --k) {
+    for (int k = VXC_CHEB_NODES - 1; k >= 1; --k) {
         double b0 = c[k] + two_t * b1 - b2;
         b2 = b1;
         b1 = b0;
@@ -2377,7 +2377,7 @@ extern "C" void phagen_build_hl_cheb_table(
             }
             c_out[k] = acc;
         }
-        const double tail = (std::abs(c_out[6]) + std::abs(c_out[7])) / std::max(std::abs(c_out[0]), 1.0e-12);
+        const double tail = (std::abs(c_out[VXC_CHEB_NODES - 2]) + std::abs(c_out[VXC_CHEB_NODES - 1])) / std::max(std::abs(c_out[0]), 1.0e-12);
         return (tail <= VXC_CHEB_TAU_CERT) ? 1 : 0;
     };
 

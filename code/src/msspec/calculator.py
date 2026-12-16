@@ -726,6 +726,13 @@ class _MSCALCULATOR(Calculator):
                     variant, exp_mode, exp_selected, eff_rcut, exp_reason,
                 )
             # set/get the dimension values
+            try:
+                _nth = len(np.atleast_1d(self.scan_parameters.get_parameter('theta').value))
+                _nph = len(np.atleast_1d(self.scan_parameters.get_parameter('phi').value))
+            except Exception:
+                _nth, _nph = 181, 361
+            _ndim_need = len(self.atoms) * max(1, _nth) * max(1, _nph) * max(1, int(self.phagenio.ne)) * 2 + 1024
+            _ndim_m = min(10_000_000, max(100000, _ndim_need))
             requirements = OrderedDict({
                'NATP_M'     : self.phagenio.nat,
                'NATCLU_M'   : len(self.atoms),
@@ -743,7 +750,7 @@ class _MSCALCULATOR(Calculator):
                'NSPIN_M'    : 1, # to change for spin dependent
                'NTH_M'      : 2000,
                'NPH_M'      : 8000,
-               'NDIM_M'     : 100000,
+               'NDIM_M'     : _ndim_m,
                'N_TILT_M'   : 11, # to change see extdir.f
                'N_ORD_M'    : 250,
                'NPATH_M'    : self.spec_malloc_parameters.NPATH_M,
