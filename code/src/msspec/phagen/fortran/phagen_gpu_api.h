@@ -96,6 +96,78 @@ int phagen_gpu_molpot(
     size_t vram_limit_bytes,
     int precision_mode);
 
+/* POD grid descriptors mirroring SpatialGrid::Cell / MacroCell for Hunt #10 GPU 2-pass CSR. */
+struct PhagenGridCell {
+    int start;
+    int end;
+    int has_nonzero_crv;
+    int _pad;
+    double minx, maxx, miny, maxy, minz, maxz;
+    double q_sum, q_abs, cx, cy, cz, rho;
+    double px, py, pz, mxx, mxy, mxz, myy, myz, mzz, tr_m;
+};
+
+struct PhagenGridMacroCell {
+    int child_off;
+    int child_cnt;
+    int has_nonzero_crv;
+    int _pad;
+    double minx, maxx, miny, maxy, minz, maxz;
+    double q_sum, q_abs, cx, cy, cz, rho;
+    double px, py, pz, mxx, mxy, mxz, myy, myz, mzz, tr_m;
+};
+
+/* Fused GPU 2-pass CSR neighbor-list builder + MOLPOT evaluator (skip_sort / mult=1 environments).
+ * Builds Zone-1 and Zone-3 neighbor shells directly in device VRAM in bounded chunks,
+ * accumulates exact Zone-2 multipole/direct tails, and runs kernel_molpot_* without
+ * host CSR allocation or H2D neighbor-list transfer.
+ * out_csr_ms (optional, may be NULL): if non-NULL, records GPU CSR time (ms).
+ * Returns 0 on success, non-zero on error/OOM (caller falls back to CPU CSR). */
+int phagen_gpu_molpot_grid(
+    int n_species,
+    const double *sp_rad,
+    const double *sp_rv,
+    const double *sp_ro,
+    const double *sp_snlo_rv,
+    const double *sp_snlo_roq,
+    const double *sp_r_z1_cut,
+    const double *sp_rad437,
+    const double *sp_rad439,
+    const double *sp_crv,
+    int n_atoms,
+    const double *gx,
+    const double *gy,
+    const double *gz,
+    const int *gsp,
+    const int *gorig,
+    const double *gcrv,
+    int n_cells,
+    const PhagenGridCell *cells,
+    int n_macro,
+    const PhagenGridMacroCell *macro_cells,
+    int n_macro_children,
+    const int *macro_child_ids,
+    double cl_minx,
+    double cl_maxx,
+    double cl_miny,
+    double cl_maxy,
+    double cl_minz,
+    double cl_maxz,
+    int n_envs,
+    const int *env_rep,
+    const int *env_sp,
+    const int *env_imax,
+    const double *env_pos_x,
+    const double *env_pos_y,
+    const double *env_pos_z,
+    const double *env_rlim,
+    const double *env_rmax_a,
+    double *out_zpalph,
+    double *out_rototl,
+    size_t vram_limit_bytes,
+    int precision_mode,
+    double *out_csr_ms);
+
 /* GPU log-linear continuum radial integration + spherical Bessel/Hankel t-matrix
  * matching (SMTXLLM + PGENLL1M + CSBF + CSHF2).
  *
@@ -247,6 +319,39 @@ void phagen_get_last_stats(
     int *out_cont_gpu_units,
     int *out_cont_cpu_units);
 size_t phagen_get_last_vram_bytes(void);
+
+/* Builds self-certifying 64-panel degree-7 Chebyshev table (with 1-level 8x refinement on up to
+ * 4 uncertified plasmon panels) for dimensionless HL self-energy. Exported by phagen_fast.cpp. */
+void phagen_build_hl_cheb_table(
+    double rs_min,
+    double rs_max,
+    double eken,
+    double a_hl,
+    double *out_coeffs,         /* [64 * 8] */
+    unsigned char *out_panel_ok,/* [64]: 0=miss, 1=coarse ok, >=2=fine slot (status-2) */
+    double *out_fine_coeffs,    /* [4 * 8 * 8] */
+    unsigned char *out_fine_ok  /* [4 * 8] */
+);
+int phagen_vxc_cheb_enabled(void);
+int phagen_vxc_cheb_should_use(int local_n_envs);
+int phagen_molpot_cheb_enabled(void);
+int phagen_molpot_z3_enabled(void);
+int phagen_vxc_compact_enabled(void);
+void phagen_host_eval_vxc_misses(
+    int n_tasks,
+    int n_envs,
+    const int *tasks,
+    const int *env_sp,
+    const double *sp_rad,
+    const double *vcoul_env,
+    const double *rs_vxc_env,
+    const double *eken_arr,
+    int imvhl,
+    int nedhlp,
+    double gamma_val,
+    double a_hl,
+    double sqr3,
+    double *out_re_im);
 
 #ifdef __cplusplus
 }

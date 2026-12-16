@@ -1019,14 +1019,30 @@ struct Vec3 {
 struct SpatialGrid {
     double cell_size = 6.0;
     double inv_cell = 1.0 / 6.0;
-    struct Cell {
+    struct MultipoleNode {
+        double minx = 0, maxx = 0, miny = 0, maxy = 0, minz = 0, maxz = 0;
+        double q_sum = 0.0, q_abs = 0.0;
+        double cx = 0.0, cy = 0.0, cz = 0.0;
+        double rho = 0.0;
+        double px = 0.0, py = 0.0, pz = 0.0;
+        double mxx = 0.0, mxy = 0.0, mxz = 0.0, myy = 0.0, myz = 0.0, mzz = 0.0;
+        double tr_m = 0.0;
+        bool has_nonzero_crv = false;
+    };
+    struct Cell : MultipoleNode {
         int ix = 0, iy = 0, iz = 0;
         int start = 0, end = 0;
-        double minx = 0, maxx = 0, miny = 0, maxy = 0, minz = 0, maxz = 0;
+    };
+    struct MacroCell : MultipoleNode {
+        std::vector<int> child_cells;
     };
     std::vector<Cell> cells;
-    std::vector<double> gx, gy, gz;
+    std::vector<MacroCell> macro_cells;
+    std::vector<double> gx, gy, gz, gcrv;
     std::vector<int> gsp, gorig;
+    double cl_minx = 0.0, cl_maxx = 0.0;
+    double cl_miny = 0.0, cl_maxy = 0.0;
+    double cl_minz = 0.0, cl_maxz = 0.0;
     bool use_dense = false;
     int min_ix = 0, min_iy = 0, min_iz = 0;
     int dim_x = 0, dim_y = 0, dim_z = 0;
@@ -1142,7 +1158,27 @@ struct SpatialGrid {
             double qy = (cy0 < c.miny) ? c.miny - cy0 : (cy0 > c.maxy ? cy0 - c.maxy : 0.0);
             double qz = (cz0 < c.minz) ? c.minz - cz0 : (cz0 > c.maxz ? cz0 - c.maxz : 0.0);
             if (qx * qx + qy * qy + qz * qz > r2) return;
-            for (int idx = c.start; idx < c.end; ++idx) {
+            int idx = c.start;
+#if defined(__AVX2__) && defined(__FMA__)
+            const __m256d vcx = _mm256_set1_pd(cx0), vcy = _mm256_set1_pd(cy0), vcz = _mm256_set1_pd(cz0);
+            const __m256d vr2 = _mm256_set1_pd(r2);
+            for (; idx + 4 <= c.end; idx += 4) {
+                __m256d rx = _mm256_sub_pd(_mm256_loadu_pd(gx.data() + idx), vcx);
+                __m256d ry = _mm256_sub_pd(_mm256_loadu_pd(gy.data() + idx), vcy);
+                __m256d rz = _mm256_sub_pd(_mm256_loadu_pd(gz.data() + idx), vcz);
+                __m256d vd2 = _mm256_fmadd_pd(rz, rz, _mm256_fmadd_pd(ry, ry, _mm256_mul_pd(rx, rx)));
+                int mask = _mm256_movemask_pd(_mm256_cmp_pd(vd2, vr2, _CMP_LE_OQ));
+                if (mask == 0) continue;
+                alignas(32) double d2v[4];
+                _mm256_store_pd(d2v, vd2);
+                while (mask) {
+                    int b = __builtin_ctz(mask);
+                    mask &= (mask - 1);
+                    cb(gorig[idx + b], gsp[idx + b], d2v[b]);
+                }
+            }
+#endif
+            for (; idx < c.end; ++idx) {
                 double rx = gx[idx] - cx0;
                 double ry = gy[idx] - cy0;
                 double rz = gz[idx] - cz0;
@@ -1183,6 +1219,313 @@ struct SpatialGrid {
             }
         } else {
             for (const Cell &c : cells) scan_cell(c);
+        }
+    }
+
+    static inline double aabb_min_dist_sq(double cx0, double cy0, double cz0,
+                                          double minx, double maxx,
+                                          double miny, double maxy,
+                                          double minz, double maxz) {
+        double qx = (cx0 < minx) ? (minx - cx0) : (cx0 > maxx ? (cx0 - maxx) : 0.0);
+        double qy = (cy0 < miny) ? (miny - cy0) : (cy0 > maxy ? (cy0 - maxy) : 0.0);
+        double qz = (cz0 < minz) ? (minz - cz0) : (cz0 > maxz ? (cz0 - maxz) : 0.0);
+        return qx * qx + qy * qy + qz * qz;
+    }
+
+    static inline double aabb_max_dist_sq(double cx0, double cy0, double cz0,
+                                          double minx, double maxx,
+                                          double miny, double maxy,
+                                          double minz, double maxz) {
+        double mx = std::max(cx0 - minx, maxx - cx0);
+        double my = std::max(cy0 - miny, maxy - cy0);
+        double mz = std::max(cz0 - minz, maxz - cz0);
+        return mx * mx + my * my + mz * mz;
+    }
+
+    static inline bool eval_multipole_zone2(const MultipoleNode &n,
+                                            double px0, double py0, double pz0,
+                                            double &tail_acc) {
+        if (!n.has_nonzero_crv) return true;
+        const double Rx = px0 - n.cx;
+        const double Ry = py0 - n.cy;
+        const double Rz = pz0 - n.cz;
+        const double R2 = Rx * Rx + Ry * Ry + Rz * Rz;
+        const double R = std::sqrt(R2);
+        if (n.rho >= 0.35 * R) return false;
+        const double ratio = n.rho / R;
+        const double err_bound = n.q_abs * (ratio * ratio * ratio) / (R * (1.0 - ratio));
+        if (err_bound > 1.0e-8) return false;
+        const double invR = 1.0 / R;
+        const double invR2 = invR * invR;
+        const double invR3 = invR2 * invR;
+        const double invR5 = invR3 * invR2;
+        const double rMr = Rx * (n.mxx * Rx + 2.0 * n.mxy * Ry + 2.0 * n.mxz * Rz)
+                         + Ry * (n.myy * Ry + 2.0 * n.myz * Rz)
+                         + Rz * (n.mzz * Rz);
+        const double rP = Rx * n.px + Ry * n.py + Rz * n.pz;
+        tail_acc += n.q_sum * invR + rP * invR3 + 0.5 * (3.0 * rMr - n.tr_m * R2) * invR5;
+        return true;
+    }
+
+    inline double accum_cell_z2_exact(const Cell &c, double cx0, double cy0, double cz0) const {
+        double loc_acc = 0.0;
+        int idx = c.start;
+        const int end = c.end;
+#if defined(__AVX2__) && defined(__FMA__)
+        const __m256d vcx = _mm256_set1_pd(cx0);
+        const __m256d vcy = _mm256_set1_pd(cy0);
+        const __m256d vcz = _mm256_set1_pd(cz0);
+        __m256d vacc = _mm256_setzero_pd();
+        for (; idx + 4 <= end; idx += 4) {
+            __m256d rx = _mm256_sub_pd(_mm256_loadu_pd(gx.data() + idx), vcx);
+            __m256d ry = _mm256_sub_pd(_mm256_loadu_pd(gy.data() + idx), vcy);
+            __m256d rz = _mm256_sub_pd(_mm256_loadu_pd(gz.data() + idx), vcz);
+            __m256d d2 = _mm256_fmadd_pd(rz, rz, _mm256_fmadd_pd(ry, ry, _mm256_mul_pd(rx, rx)));
+            __m256d d = _mm256_sqrt_pd(d2);
+            __m256d q = _mm256_loadu_pd(gcrv.data() + idx);
+            vacc = _mm256_add_pd(vacc, _mm256_div_pd(q, d));
+        }
+        alignas(32) double tmp[4];
+        _mm256_store_pd(tmp, vacc);
+        loc_acc = (tmp[0] + tmp[1]) + (tmp[2] + tmp[3]);
+#endif
+        for (; idx < end; ++idx) {
+            const double rx = gx[idx] - cx0;
+            const double ry = gy[idx] - cy0;
+            const double rz = gz[idx] - cz0;
+            loc_acc += gcrv[idx] / std::sqrt(rx * rx + ry * ry + rz * rz);
+        }
+        return loc_acc;
+    }
+
+    template <typename AtomIdxRange>
+    void compute_multipole_moments(MultipoleNode &n, const AtomIdxRange &cell_ids,
+                                   const std::vector<double> &sp_crv) const {
+        n.q_sum = 0.0;
+        n.q_abs = 0.0;
+        n.cx = n.cy = n.cz = 0.0;
+        n.rho = 0.0;
+        n.px = n.py = n.pz = 0.0;
+        n.mxx = n.mxy = n.mxz = n.myy = n.myz = n.mzz = 0.0;
+        n.tr_m = 0.0;
+        n.has_nonzero_crv = false;
+        double qx_sum = 0.0, qy_sum = 0.0, qz_sum = 0.0;
+        double gx_sum = 0.0, gy_sum = 0.0, gz_sum = 0.0;
+        int count = 0;
+        for (int cid : cell_ids) {
+            const Cell &fc = cells[cid];
+            for (int idx = fc.start; idx < fc.end; ++idx) {
+                const double q = sp_crv[gsp[idx]];
+                if (std::abs(q) > 1.0e-12) n.has_nonzero_crv = true;
+                n.q_sum += q;
+                n.q_abs += std::abs(q);
+                qx_sum += q * gx[idx];
+                qy_sum += q * gy[idx];
+                qz_sum += q * gz[idx];
+                gx_sum += gx[idx];
+                gy_sum += gy[idx];
+                gz_sum += gz[idx];
+                ++count;
+            }
+        }
+        if (count == 0 || !n.has_nonzero_crv) return;
+        if (std::abs(n.q_sum) > 1.0e-12) {
+            const double inv_q = 1.0 / n.q_sum;
+            n.cx = qx_sum * inv_q;
+            n.cy = qy_sum * inv_q;
+            n.cz = qz_sum * inv_q;
+        } else {
+            const double inv_cnt = 1.0 / static_cast<double>(count);
+            n.cx = gx_sum * inv_cnt;
+            n.cy = gy_sum * inv_cnt;
+            n.cz = gz_sum * inv_cnt;
+        }
+        double max_d2 = 0.0;
+        for (int cid : cell_ids) {
+            const Cell &fc = cells[cid];
+            for (int idx = fc.start; idx < fc.end; ++idx) {
+                const double q = sp_crv[gsp[idx]];
+                const double dx = gx[idx] - n.cx;
+                const double dy = gy[idx] - n.cy;
+                const double dz = gz[idx] - n.cz;
+                const double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 > max_d2) max_d2 = d2;
+                n.px += q * dx;
+                n.py += q * dy;
+                n.pz += q * dz;
+                n.mxx += q * dx * dx;
+                n.mxy += q * dx * dy;
+                n.mxz += q * dx * dz;
+                n.myy += q * dy * dy;
+                n.myz += q * dy * dz;
+                n.mzz += q * dz * dz;
+            }
+        }
+        n.rho = std::sqrt(max_d2);
+        n.tr_m = n.mxx + n.myy + n.mzz;
+    }
+
+    void tag_cell_crv(const std::vector<double> &sp_crv) {
+        macro_cells.clear();
+        gcrv.resize(gx.size());
+        for (size_t idx = 0; idx < gsp.size(); ++idx) {
+            gcrv[idx] = sp_crv[gsp[idx]];
+        }
+        if (cells.empty()) {
+            cl_minx = cl_maxx = cl_miny = cl_maxy = cl_minz = cl_maxz = 0.0;
+            return;
+        }
+        cl_minx = cl_miny = cl_minz = std::numeric_limits<double>::max();
+        cl_maxx = cl_maxy = cl_maxz = -std::numeric_limits<double>::max();
+        std::unordered_map<uint64_t, int> mc_map;
+        mc_map.reserve(cells.size() / 4 + 16);
+        int single_id[1];
+        for (int cid = 0; cid < static_cast<int>(cells.size()); ++cid) {
+            Cell &c = cells[cid];
+            cl_minx = std::min(cl_minx, c.minx);
+            cl_maxx = std::max(cl_maxx, c.maxx);
+            cl_miny = std::min(cl_miny, c.miny);
+            cl_maxy = std::max(cl_maxy, c.maxy);
+            cl_minz = std::min(cl_minz, c.minz);
+            cl_maxz = std::max(cl_maxz, c.maxz);
+            single_id[0] = cid;
+            compute_multipole_moments(c, single_id, sp_crv);
+            const uint64_t mkey = pack_key(c.ix >> 1, c.iy >> 1, c.iz >> 1);
+            auto [it, inserted] = mc_map.emplace(mkey, static_cast<int>(macro_cells.size()));
+            if (inserted) {
+                MacroCell mc;
+                mc.minx = c.minx; mc.maxx = c.maxx;
+                mc.miny = c.miny; mc.maxy = c.maxy;
+                mc.minz = c.minz; mc.maxz = c.maxz;
+                mc.child_cells.push_back(cid);
+                macro_cells.push_back(std::move(mc));
+            } else {
+                MacroCell &mc = macro_cells[it->second];
+                mc.minx = std::min(mc.minx, c.minx);
+                mc.maxx = std::max(mc.maxx, c.maxx);
+                mc.miny = std::min(mc.miny, c.miny);
+                mc.maxy = std::max(mc.maxy, c.maxy);
+                mc.minz = std::min(mc.minz, c.minz);
+                mc.maxz = std::max(mc.maxz, c.maxz);
+                mc.child_cells.push_back(cid);
+            }
+        }
+        for (MacroCell &mc : macro_cells) {
+            compute_multipole_moments(mc, mc.child_cells, sp_crv);
+        }
+    }
+
+    void accum_zone2_multipole(Vec3 center, double radius,
+                               double max_z1_lim, double &tail_acc) const {
+        const double r2 = radius * radius;
+        const double cx0 = center.x, cy0 = center.y, cz0 = center.z;
+        const double z1_lim_pad = max_z1_lim + 1.0e-9;
+        const double z1_lim2 = z1_lim_pad * z1_lim_pad;
+
+        auto eval_cell_direct_z2 = [&](const Cell &c) {
+            for (int idx = c.start; idx < c.end; ++idx) {
+                const double q = gcrv[idx];
+                if (q == 0.0) continue;
+                const double rx = gx[idx] - cx0;
+                const double ry = gy[idx] - cy0;
+                const double rz = gz[idx] - cz0;
+                const double d2 = rx * rx + ry * ry + rz * rz;
+                if (d2 > z1_lim2 && d2 <= r2) {
+                    tail_acc += q / std::sqrt(d2);
+                }
+            }
+        };
+
+        for (const MacroCell &mc : macro_cells) {
+            if (!mc.has_nonzero_crv) continue;
+            const double d2_min = aabb_min_dist_sq(cx0, cy0, cz0, mc.minx, mc.maxx, mc.miny, mc.maxy, mc.minz, mc.maxz);
+            if (d2_min > r2) continue;
+            const double d2_max = aabb_max_dist_sq(cx0, cy0, cz0, mc.minx, mc.maxx, mc.miny, mc.maxy, mc.minz, mc.maxz);
+            if (d2_max <= z1_lim2) continue;
+            if (d2_min > z1_lim2 && d2_max <= r2) {
+                if (eval_multipole_zone2(mc, cx0, cy0, cz0, tail_acc)) continue;
+            }
+            for (int cid : mc.child_cells) {
+                const Cell &c = cells[cid];
+                if (!c.has_nonzero_crv) continue;
+                const double cd2_min = aabb_min_dist_sq(cx0, cy0, cz0, c.minx, c.maxx, c.miny, c.maxy, c.minz, c.maxz);
+                if (cd2_min > r2) continue;
+                const double cd2_max = aabb_max_dist_sq(cx0, cy0, cz0, c.minx, c.maxx, c.miny, c.maxy, c.minz, c.maxz);
+                if (cd2_max <= z1_lim2) continue;
+                if (cd2_min > z1_lim2 && cd2_max <= r2) {
+                    if (eval_multipole_zone2(c, cx0, cy0, cz0, tail_acc)) continue;
+                    tail_acc += accum_cell_z2_exact(c, cx0, cy0, cz0);
+                    continue;
+                }
+                eval_cell_direct_z2(c);
+            }
+        }
+    }
+
+    template <typename Fn>
+    void query_csr_zones(Vec3 center, double radius,
+                         double max_z1_lim, double min_z2_hi,
+                         double &tail_acc, Fn &&cb) const {
+        const double r2 = radius * radius;
+        const double cx0 = center.x, cy0 = center.y, cz0 = center.z;
+        const bool can_skip_z2 = (max_z1_lim < min_z2_hi);
+        const double z1_lim_pad = max_z1_lim + 1.0e-9;
+        const double z1_lim2 = z1_lim_pad * z1_lim_pad;
+        const double z2_hi_pad = std::max(0.0, min_z2_hi - 1.0e-9);
+        const double z2_hi2 = std::min(r2, z2_hi_pad * z2_hi_pad);
+
+        auto scan_fine_cell = [&](const Cell &c) {
+            const double d2_min = aabb_min_dist_sq(cx0, cy0, cz0, c.minx, c.maxx, c.miny, c.maxy, c.minz, c.maxz);
+            if (d2_min > r2) return;
+            if (can_skip_z2 && d2_min > z1_lim2) {
+                const double d2_max = aabb_max_dist_sq(cx0, cy0, cz0, c.minx, c.maxx, c.miny, c.maxy, c.minz, c.maxz);
+                if (d2_max < z2_hi2) {
+                    if (eval_multipole_zone2(c, cx0, cy0, cz0, tail_acc)) return;
+                    tail_acc += accum_cell_z2_exact(c, cx0, cy0, cz0);
+                    return;
+                }
+            }
+            int idx = c.start;
+#if defined(__AVX2__) && defined(__FMA__)
+            const __m256d vcx = _mm256_set1_pd(cx0), vcy = _mm256_set1_pd(cy0), vcz = _mm256_set1_pd(cz0);
+            const __m256d vr2 = _mm256_set1_pd(r2);
+            for (; idx + 4 <= c.end; idx += 4) {
+                __m256d rx = _mm256_sub_pd(_mm256_loadu_pd(gx.data() + idx), vcx);
+                __m256d ry = _mm256_sub_pd(_mm256_loadu_pd(gy.data() + idx), vcy);
+                __m256d rz = _mm256_sub_pd(_mm256_loadu_pd(gz.data() + idx), vcz);
+                __m256d vd2 = _mm256_fmadd_pd(rz, rz, _mm256_fmadd_pd(ry, ry, _mm256_mul_pd(rx, rx)));
+                int mask = _mm256_movemask_pd(_mm256_cmp_pd(vd2, vr2, _CMP_LE_OQ));
+                if (mask == 0) continue;
+                alignas(32) double d2v[4];
+                _mm256_store_pd(d2v, vd2);
+                while (mask) {
+                    int b = __builtin_ctz(mask);
+                    mask &= (mask - 1);
+                    cb(gorig[idx + b], gsp[idx + b], d2v[b]);
+                }
+            }
+#endif
+            for (; idx < c.end; ++idx) {
+                const double rx = gx[idx] - cx0;
+                const double ry = gy[idx] - cy0;
+                const double rz = gz[idx] - cz0;
+                const double d2 = rx * rx + ry * ry + rz * rz;
+                if (d2 <= r2) cb(gorig[idx], gsp[idx], d2);
+            }
+        };
+
+        for (const MacroCell &mc : macro_cells) {
+            const double d2_min = aabb_min_dist_sq(cx0, cy0, cz0, mc.minx, mc.maxx, mc.miny, mc.maxy, mc.minz, mc.maxz);
+            if (d2_min > r2) continue;
+            if (can_skip_z2 && d2_min > z1_lim2) {
+                const double d2_max = aabb_max_dist_sq(cx0, cy0, cz0, mc.minx, mc.maxx, mc.miny, mc.maxy, mc.minz, mc.maxz);
+                if (d2_max < z2_hi2) {
+                    if (eval_multipole_zone2(mc, cx0, cy0, cz0, tail_acc)) continue;
+                }
+            }
+            for (int cid : mc.child_cells) {
+                scan_fine_cell(cells[cid]);
+            }
         }
     }
 
@@ -1789,6 +2132,316 @@ struct NaturalLogSpline {
         return y[i] + dx * (b[i] + dx * (c[i] + dx * d[i]));
     }
 };
+
+// Self-certifying 64-panel degree-7 Chebyshev-Clenshaw Hedin-Lundqvist V_xc evaluator (IDEA-068)
+constexpr int VXC_CHEB_PANELS = 64;
+constexpr int VXC_CHEB_NODES = 8;
+constexpr int VXC_CHEB_MAX_REFINE = 4;
+constexpr int VXC_CHEB_SUB = 8;
+constexpr double VXC_CHEB_RS_MIN = 1.0e-4;
+constexpr double VXC_CHEB_RS_MAX = 16.0;
+constexpr double VXC_CHEB_BUILD_EPS = 1.0e-8;
+constexpr double VXC_CHEB_TAU_CERT = 1.0e-5;
+
+inline thread_local int g_vxc_cheb_override = -1;
+
+struct ScopedVxcChebOverride {
+    int prev;
+    explicit ScopedVxcChebOverride(int mode) : prev(g_vxc_cheb_override) {
+        g_vxc_cheb_override = mode;
+    }
+    ~ScopedVxcChebOverride() { g_vxc_cheb_override = prev; }
+};
+
+inline double eval_hl_dimless_d(double rsp, double eken, double a_hl, double eps) {
+    constexpr double eta2 = ETA_VXC * ETA_VXC;
+    double ef = 1.0 / ((a_hl * rsp) * (a_hl * rsp));
+    double xk = (eken < 0.0) ? 1.0 : std::sqrt(1.0 + eken / ef);
+    double wp2 = 4.0 * a_hl * rsp / (3.0 * PI);
+    double xk2 = xk * xk;
+    double xkp = xk + 1.0;
+    double xkm = xk - 1.0;
+    double xkpi = 1.0 / xkp;
+    HedinParams hp{wp2, xk, 0.5 * xk2, eta2};
+    double vsex = 0.75 * wp2 * wp2 / xk * gauss_adapt(f2_fn, xkm, xkp, eps, hp);
+    double vch1 = gauss_adapt(f3_fn, 0.0, xkp, eps, hp);
+    double vch2 = gauss_adapt(f1_fn, 0.0, xkpi, eps, hp);
+    double vch = 0.75 * wp2 * wp2 / xk * (vch1 + vch2);
+    return vsex + vch;
+}
+
+inline double clenshaw8_d(double t, const double *c) {
+    const double two_t = 2.0 * t;
+    double b1 = 0.0, b2 = 0.0;
+    for (int k = 7; k >= 1; --k) {
+        double b0 = c[k] + two_t * b1 - b2;
+        b2 = b1;
+        b1 = b0;
+    }
+    return c[0] + t * b1 - b2;
+}
+
+struct HlChebTable {
+    double umin = 0.0;
+    double umax = 0.0;
+    double inv_h = 0.0;
+    bool valid = false;
+    std::array<double, VXC_CHEB_PANELS * VXC_CHEB_NODES> coeffs{};
+    std::array<unsigned char, VXC_CHEB_PANELS> panel_ok{};
+    std::array<double, VXC_CHEB_MAX_REFINE * VXC_CHEB_SUB * VXC_CHEB_NODES> fine_coeffs{};
+    std::array<unsigned char, VXC_CHEB_MAX_REFINE * VXC_CHEB_SUB> fine_ok{};
+
+    void build(double eken, double rs_min = VXC_CHEB_RS_MIN, double rs_max = VXC_CHEB_RS_MAX) {
+        static const double a_hl = std::pow(4.0 / (9.0 * PI), OT_VXC);
+        umin = std::log(rs_min);
+        umax = std::log(rs_max);
+        double h = (umax - umin) / static_cast<double>(VXC_CHEB_PANELS);
+        inv_h = (h > 0.0) ? (1.0 / h) : 0.0;
+        phagen_build_hl_cheb_table(
+            rs_min, rs_max, eken, a_hl,
+            coeffs.data(), panel_ok.data(), fine_coeffs.data(), fine_ok.data());
+        valid = (h > 0.0);
+    }
+
+    inline bool eval(double rsp, double eken, double &out_re) const {
+        if (!valid) return false;
+        const double u = std::log(rsp);
+        if (u < umin || u > umax) return false;
+        const double pos = (u - umin) * inv_h;
+        int p = static_cast<int>(pos);
+        if (p < 0) p = 0;
+        if (p >= VXC_CHEB_PANELS) p = VXC_CHEB_PANELS - 1;
+        const unsigned char status = panel_ok[p];
+        if (status == 0) return false;
+        const double frac = pos - static_cast<double>(p);
+        const double *c_ptr = nullptr;
+        double t = 0.0;
+        if (status == 1) {
+            t = 2.0 * frac - 1.0;
+            c_ptr = coeffs.data() + p * VXC_CHEB_NODES;
+        } else {
+            const int slot = static_cast<int>(status) - 2;
+            const double fsub = frac * static_cast<double>(VXC_CHEB_SUB);
+            int s = static_cast<int>(fsub);
+            if (s < 0) s = 0;
+            if (s >= VXC_CHEB_SUB) s = VXC_CHEB_SUB - 1;
+            const int fidx = slot * VXC_CHEB_SUB + s;
+            if (!fine_ok[fidx]) return false;
+            t = 2.0 * (fsub - static_cast<double>(s)) - 1.0;
+            c_ptr = fine_coeffs.data() + fidx * VXC_CHEB_NODES;
+        }
+        const double g_val = clenshaw8_d(t, c_ptr);
+
+        static const double a_hl = std::pow(4.0 / (9.0 * PI), OT_VXC);
+        constexpr double eta2 = ETA_VXC * ETA_VXC;
+        const double ef = 1.0 / ((a_hl * rsp) * (a_hl * rsp));
+        const double xk = (eken < 0.0) ? 1.0 : std::sqrt(1.0 + eken / ef);
+        const double wp2 = 4.0 * a_hl * rsp / (3.0 * PI);
+        const double flg = std::log((xk + 1.0 + eta2) / (xk - 1.0 + eta2));
+        const double vedx = 1.5 * wp2 * (1.0 + (1.0 - xk * xk) / xk * 0.5 * flg);
+        out_re = -ef * (vedx + g_val);
+        return true;
+    }
+};
+
+extern "C" int phagen_vxc_cheb_enabled(void) {
+    return env_is_false("MSSPEC_PHAGEN_VXC_CHEB") ? 0 : 1;
+}
+
+extern "C" int phagen_vxc_cheb_should_use(int local_n_envs) {
+    if (!phagen_vxc_cheb_enabled()) return 0;
+    if (g_vxc_cheb_override >= 0) return g_vxc_cheb_override;
+    return (local_n_envs >= 16) ? 1 : 0;
+}
+
+extern "C" int phagen_molpot_cheb_enabled(void) {
+    return env_is_false("MSSPEC_PHAGEN_MOLPOT_CHEB") ? 0 : 1;
+}
+
+extern "C" int phagen_molpot_z3_enabled(void) {
+    return env_is_false("MSSPEC_PHAGEN_MOLPOT_Z3") ? 0 : 1;
+}
+
+extern "C" int phagen_csr_prune_enabled(void) {
+    return env_is_false("MSSPEC_PHAGEN_CSR_PRUNE") ? 0 : 1;
+}
+
+extern "C" int phagen_plot_cache_enabled(void) {
+    return env_is_false("MSSPEC_PHAGEN_PLOT_CACHE") ? 0 : 1;
+}
+
+extern "C" int phagen_vxc_compact_enabled(void) {
+    return env_is_false("MSSPEC_PHAGEN_VXC_COMPACT") ? 0 : 1;
+}
+
+extern "C" int phagen_gpu_csr_enabled(void) {
+    if (env_is_false("MSSPEC_PHAGEN_GPU_CSR")) return 0;
+    if (env_is_true("MSSPEC_PHAGEN_GPU_CSR")) return 1;
+    // GPU 2-pass CSR evaluates FP64 pair sqrts; faster than CPU AVX2 only on fast-FP64 GPUs.
+    return (phagen_gpu_is_built() == 1 && phagen_gpu_has_fast_fp64() == 1) ? 1 : 0;
+}
+
+constexpr int MOLPOT_CHEB_M = 12;
+constexpr double MOLPOT_CHEB_TAU_CERT = 2.0e-5;
+
+inline double clenshaw12_d(double t, const double *c) {
+    const double two_t = 2.0 * t;
+    double b1 = 0.0, b2 = 0.0;
+    for (int k = MOLPOT_CHEB_M - 1; k >= 1; --k) {
+        double b0 = c[k] + two_t * b1 - b2;
+        b2 = b1;
+        b1 = b0;
+    }
+    return c[0] + t * b1 - b2;
+}
+
+inline float clenshaw12_f(float t, const float *c) {
+    const float two_t = 2.0f * t;
+    float b1 = 0.0f, b2 = 0.0f;
+    for (int k = MOLPOT_CHEB_M - 1; k >= 1; --k) {
+        float b0 = c[k] + two_t * b1 - b2;
+        b2 = b1;
+        b1 = b0;
+    }
+    return c[0] + t * b1 - b2;
+}
+
+struct MolpotChebTables {
+    std::array<double, MOLPOT_CHEB_M> rhat{};
+    std::array<double, MOLPOT_CHEB_M * MOLPOT_CHEB_M> cmat{};
+    std::array<float, MOLPOT_CHEB_M> rhat_f{};
+    std::array<float, MOLPOT_CHEB_M * MOLPOT_CHEB_M> cmat_f{};
+
+    MolpotChebTables() {
+        const double inv_m = 1.0 / static_cast<double>(MOLPOT_CHEB_M);
+        for (int m = 0; m < MOLPOT_CHEB_M; ++m) {
+            const double theta = (static_cast<double>(m) + 0.5) * PI * inv_m;
+            rhat[m] = std::sqrt(0.5 * (std::cos(theta) + 1.0));
+            rhat_f[m] = static_cast<float>(rhat[m]);
+            for (int k = 0; k < MOLPOT_CHEB_M; ++k) {
+                const double scale = (k == 0) ? inv_m : (2.0 * inv_m);
+                cmat[k * MOLPOT_CHEB_M + m] = scale * std::cos(static_cast<double>(k) * theta);
+                cmat_f[k * MOLPOT_CHEB_M + m] = static_cast<float>(cmat[k * MOLPOT_CHEB_M + m]);
+            }
+        }
+    }
+};
+
+inline const MolpotChebTables &get_molpot_cheb_tables() {
+    static const MolpotChebTables tbl;
+    return tbl;
+}
+
+extern "C" void phagen_build_hl_cheb_table(
+    double rs_min,
+    double rs_max,
+    double eken,
+    double a_hl,
+    double *out_coeffs,
+    unsigned char *out_panel_ok,
+    double *out_fine_coeffs,
+    unsigned char *out_fine_ok) {
+    const double umin = std::log(rs_min);
+    const double umax = std::log(rs_max);
+    const double h = (umax - umin) / static_cast<double>(VXC_CHEB_PANELS);
+    static const struct ChebTables {
+        std::array<double, VXC_CHEB_NODES> t_nodes{};
+        std::array<double, VXC_CHEB_NODES * VXC_CHEB_NODES> cmat{};
+        ChebTables() {
+            const double inv_m = 1.0 / static_cast<double>(VXC_CHEB_NODES);
+            for (int j = 0; j < VXC_CHEB_NODES; ++j) {
+                const double theta = (static_cast<double>(j) + 0.5) * PI * inv_m;
+                t_nodes[j] = std::cos(theta);
+                for (int k = 0; k < VXC_CHEB_NODES; ++k) {
+                    const double scale = (k == 0) ? inv_m : (2.0 * inv_m);
+                    cmat[k * VXC_CHEB_NODES + j] = scale * std::cos(static_cast<double>(k) * theta);
+                }
+            }
+        }
+    } tbl;
+
+    auto fit_panel = [&](double u_lo, double width, double *c_out) -> unsigned char {
+        double vals[VXC_CHEB_NODES];
+        for (int j = 0; j < VXC_CHEB_NODES; ++j) {
+            const double u = u_lo + 0.5 * width * (tbl.t_nodes[j] + 1.0);
+            vals[j] = eval_hl_dimless_d(std::exp(u), eken, a_hl, VXC_CHEB_BUILD_EPS);
+        }
+        for (int k = 0; k < VXC_CHEB_NODES; ++k) {
+            double acc = 0.0;
+            for (int j = 0; j < VXC_CHEB_NODES; ++j) {
+                acc += tbl.cmat[k * VXC_CHEB_NODES + j] * vals[j];
+            }
+            c_out[k] = acc;
+        }
+        const double tail = (std::abs(c_out[6]) + std::abs(c_out[7])) / std::max(std::abs(c_out[0]), 1.0e-12);
+        return (tail <= VXC_CHEB_TAU_CERT) ? 1 : 0;
+    };
+
+    #pragma omp parallel for schedule(static) if (!omp_in_parallel())
+    for (int p = 0; p < VXC_CHEB_PANELS; ++p) {
+        const double u0 = umin + static_cast<double>(p) * h;
+        out_panel_ok[p] = fit_panel(u0, h, out_coeffs + p * VXC_CHEB_NODES);
+    }
+
+    if (out_fine_coeffs && out_fine_ok) {
+        int refine_panels[VXC_CHEB_MAX_REFINE];
+        int n_ref = 0;
+        for (int p = 0; p < VXC_CHEB_PANELS; ++p) {
+            if (out_panel_ok[p] == 0 && n_ref < VXC_CHEB_MAX_REFINE) {
+                out_panel_ok[p] = static_cast<unsigned char>(2 + n_ref);
+                refine_panels[n_ref] = p;
+                ++n_ref;
+            }
+        }
+        if (n_ref > 0) {
+            const double h_sub = h / static_cast<double>(VXC_CHEB_SUB);
+            const int total_sub = n_ref * VXC_CHEB_SUB;
+            #pragma omp parallel for schedule(static) if (!omp_in_parallel())
+            for (int idx = 0; idx < total_sub; ++idx) {
+                const int slot = idx / VXC_CHEB_SUB;
+                const int s = idx % VXC_CHEB_SUB;
+                const int p = refine_panels[slot];
+                const double u_sub = umin + static_cast<double>(p) * h + static_cast<double>(s) * h_sub;
+                out_fine_ok[idx] = fit_panel(u_sub, h_sub, out_fine_coeffs + idx * VXC_CHEB_NODES);
+            }
+        }
+    }
+}
+
+extern "C" void phagen_host_eval_vxc_misses(
+    int n_tasks,
+    int n_envs,
+    const int *tasks,
+    const int *env_sp,
+    const double *sp_rad,
+    const double *vcoul_env,
+    const double *rs_vxc_env,
+    const double *eken_arr,
+    int imvhl,
+    int nedhlp,
+    double gamma_val,
+    double /*a_hl*/,
+    double /*sqr3*/,
+    double *out_re_im) {
+    #pragma omp parallel for schedule(dynamic, 32) if (n_tasks >= 128)
+    for (int idx = 0; idx < n_tasks; ++idx) {
+        const int packed = tasks[idx];
+        const int task = packed / 441;
+        const int k = packed - task * 441;
+        const int sb = task / n_envs;
+        const int e = task - sb * n_envs;
+        const int s = env_sp[e];
+        const double rsp = rs_vxc_env[static_cast<size_t>(e) * 441 + k];
+        const double eken = eken_arr[sb];
+        double re_xc = 0.0;
+        eval_hl_real(rsp, eken, nedhlp, re_xc);
+        const double vr = vcoul_env[static_cast<size_t>(e) * 441 + k] + re_xc;
+        const double vi = gamma_val + ((imvhl != 0) ? eval_hl_imag(rsp, eken) : 0.0);
+        const double rk = sp_rad[static_cast<size_t>(s) * 441 + k];
+        out_re_im[2 * static_cast<size_t>(idx)] = -vr * rk;
+        out_re_im[2 * static_cast<size_t>(idx) + 1] = -vi * rk;
+    }
+}
 
 // Spherical Bessel CSBF matching phagen_scf.f
 void csbf(std::complex<double> x0, std::complex<double> y0, int max_n,
@@ -3554,117 +4207,6 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
     // Step 5: Stage A — 3-Zone CSR & MOLPOT over n_envs unique potential environments
     const auto t_csr0 = prof_now();
     const int n_species = static_cast<int>(species.size());
-    std::vector<double> env_tail_slope(n_envs, 0.0);
-    std::vector<int> env_nbr_off(n_envs + 1, 0);
-    std::vector<int> env_z1_end(n_envs, 0);
-
-    struct PerEnvCSR {
-        double tail_slope = 0.0;
-        std::vector<int> z1_sp, z1_mult;
-        std::vector<double> z1_dist;
-        std::vector<int> z3_sp, z3_mult;
-        std::vector<double> z3_dist;
-    };
-    std::vector<PerEnvCSR> tmp_csr(n_envs);
-
-    #pragma omp parallel
-    {
-        struct RawNbr {
-            int sp;
-            int64_t qd;
-            double d;
-            bool operator<(const RawNbr &o) const {
-                if (sp != o.sp) return sp < o.sp;
-                return qd < o.qd;
-            }
-        };
-        std::vector<RawNbr> raw;
-        raw.reserve(1024);
-        #pragma omp for schedule(dynamic, 4)
-        for (int e = 0; e < n_envs; ++e) {
-            int a = env_rep[e];
-            double r_max_a = species[env_sp[e]].rad[env_imax[e] - 1];
-            double r_lim = max_rad439 + r_max_a;
-            if (pot_rcut > 0.0) r_lim = std::min(r_lim, pot_rcut);
-
-            auto &out = tmp_csr[e];
-            raw.clear();
-            grid.query_sphere_d2(pos_mol[a], r_lim, [&](int j, int sp_b, double d2) {
-                if (j == a) return;
-                const auto &spb = species[sp_b];
-                double z1_lim = spb.r_z1_cut + r_max_a;
-                double z2_hi = spb.rad[437] - r_max_a;
-                // Accumulate Zone 2 constant-slope tail directly without push/sort
-                if (d2 > z1_lim * z1_lim && d2 < z2_hi * z2_hi) {
-                    if (spb.c_rv != 0.0) out.tail_slope += spb.c_rv / std::sqrt(d2);
-                    return;
-                }
-                double d = std::sqrt(d2);
-                raw.push_back({sp_b, quant_dist(d, 1e5), d});
-            });
-            std::sort(raw.begin(), raw.end());
-
-            size_t i = 0;
-            while (i < raw.size()) {
-                int sp_b = raw[i].sp;
-                int64_t qd = raw[i].qd;
-                double d = raw[i].d;
-                int mult = 0;
-                while (i < raw.size() && raw[i].sp == sp_b && raw[i].qd == qd) {
-                    ++mult;
-                    ++i;
-                }
-                const auto &spb = species[sp_b];
-                double z1_lim = spb.r_z1_cut + r_max_a;
-                double z3_hi = spb.rad[439] + r_max_a;
-
-                if (d <= z1_lim) {
-                    out.z1_sp.push_back(sp_b);
-                    out.z1_dist.push_back(d);
-                    out.z1_mult.push_back(mult);
-                } else if (d <= z3_hi) {
-                    out.z3_sp.push_back(sp_b);
-                    out.z3_dist.push_back(d);
-                    out.z3_mult.push_back(mult);
-                }
-            }
-        }
-    }
-
-    int nnbr_total = 0;
-    for (int e = 0; e < n_envs; ++e) {
-        env_tail_slope[e] = tmp_csr[e].tail_slope;
-        env_nbr_off[e] = nnbr_total;
-        nnbr_total += static_cast<int>(tmp_csr[e].z1_sp.size());
-        env_z1_end[e] = nnbr_total;
-        nnbr_total += static_cast<int>(tmp_csr[e].z3_sp.size());
-    }
-    env_nbr_off[n_envs] = nnbr_total;
-
-    std::vector<int> nbr_sp(nnbr_total);
-    std::vector<double> nbr_dist(nnbr_total);
-    std::vector<int> nbr_mult(nnbr_total);
-    for (int e = 0; e < n_envs; ++e) {
-        int off = env_nbr_off[e];
-        int n1 = static_cast<int>(tmp_csr[e].z1_sp.size());
-        int n3 = static_cast<int>(tmp_csr[e].z3_sp.size());
-        if (n1 > 0) {
-            std::memcpy(nbr_sp.data() + off, tmp_csr[e].z1_sp.data(), n1 * sizeof(int));
-            std::memcpy(nbr_dist.data() + off, tmp_csr[e].z1_dist.data(), n1 * sizeof(double));
-            std::memcpy(nbr_mult.data() + off, tmp_csr[e].z1_mult.data(), n1 * sizeof(int));
-        }
-        if (n3 > 0) {
-            std::memcpy(nbr_sp.data() + off + n1, tmp_csr[e].z3_sp.data(), n3 * sizeof(int));
-            std::memcpy(nbr_dist.data() + off + n1, tmp_csr[e].z3_dist.data(), n3 * sizeof(double));
-            std::memcpy(nbr_mult.data() + off + n1, tmp_csr[e].z3_mult.data(), n3 * sizeof(int));
-        }
-    }
-    { std::vector<PerEnvCSR>().swap(tmp_csr); }
-
-    std::vector<double> zpalph_env(static_cast<size_t>(n_envs) * 441, 0.0);
-    std::vector<double> rototl_env(static_cast<size_t>(n_envs) * 441, 0.0);
-
-    const auto t_molpot0 = prof_now();
     const size_t gpu_vram_limit_bytes = parse_gpu_vram_limit_bytes();
     const bool gpu_avail = (phagen_gpu_is_built() == 1) &&
                            (phagen_gpu_device_available(nullptr, nullptr) == 1);
@@ -3694,11 +4236,344 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
     }
     const bool allow_gpu = (backend_req_mode != 1) && gpu_avail;
 
-    // Pre-allocate Stage A outputs so CPU workers can fuse MOLPOT + post-MOLPOT in cache.
+    const int nat_tot = static_cast<int>(pos_mol.size());
+    const bool csr_prune = phagen_csr_prune_enabled() != 0;
+    const bool skip_sort = csr_prune && (n_envs >= 256) && (n_envs * 2 >= nat_tot);
+    const bool try_gpu_csr = allow_gpu && (backend_req_mode == 2) && csr_prune && skip_sort &&
+                             (phagen_gpu_csr_enabled() != 0) && (n_envs > 0) && (nat_tot > 0);
+
+    double max_z1_cut = 0.0;
+    double min_rad437 = (n_species > 0) ? species[0].rad[437] : 0.0;
+    std::vector<double> sp_crv(n_species, 0.0);
+    std::vector<double> sp_r_z1_cut(n_species, 0.0), sp_rad437(n_species, 0.0), sp_rad439(n_species, 0.0);
+    for (int s = 0; s < n_species; ++s) {
+        sp_crv[s] = species[s].c_rv;
+        sp_r_z1_cut[s] = species[s].r_z1_cut;
+        sp_rad437[s] = species[s].rad[437];
+        sp_rad439[s] = species[s].rad[439];
+        if (species[s].r_z1_cut > max_z1_cut) max_z1_cut = species[s].r_z1_cut;
+        if (species[s].rad[437] < min_rad437) min_rad437 = species[s].rad[437];
+    }
+    if (csr_prune) {
+        grid.tag_cell_crv(sp_crv);
+    }
+
+    std::vector<double> zpalph_env(static_cast<size_t>(n_envs) * 441, 0.0);
+    std::vector<double> rototl_env(static_cast<size_t>(n_envs) * 441, 0.0);
     std::vector<double> rsc_env(n_envs, 0.0);
     std::vector<double> vcoul_env(static_cast<size_t>(n_envs) * 441, 0.0);
     std::vector<double> beta_env(static_cast<size_t>(n_envs) * 441, 0.0);
     std::vector<double> gamma_env(static_cast<size_t>(n_envs) * 441, 0.0);
+
+    std::vector<double> sp_rad_flat, sp_rv, sp_ro, sp_snlo_rv, sp_snlo_roq;
+    if (allow_gpu) {
+        phagen_gpu_session_begin(gpu_vram_limit_bytes);
+        sp_rad_flat.resize(static_cast<size_t>(n_species) * 441);
+        sp_rv.resize(static_cast<size_t>(n_species) * 441);
+        sp_ro.resize(static_cast<size_t>(n_species) * 441);
+        sp_snlo_rv.resize(static_cast<size_t>(n_species) * 441);
+        sp_snlo_roq.resize(static_cast<size_t>(n_species) * 441);
+        for (int s = 0; s < n_species; ++s) {
+            std::memcpy(sp_rad_flat.data() + static_cast<size_t>(s) * 441, species[s].rad.data(), 441 * sizeof(double));
+            std::memcpy(sp_rv.data() + static_cast<size_t>(s) * 441, species[s].rv.data(), 441 * sizeof(double));
+            std::memcpy(sp_ro.data() + static_cast<size_t>(s) * 441, species[s].ro.data(), 441 * sizeof(double));
+            std::memcpy(sp_snlo_rv.data() + static_cast<size_t>(s) * 441, species[s].snlo_rv.data(), 441 * sizeof(double));
+            std::memcpy(sp_snlo_roq.data() + static_cast<size_t>(s) * 441, species[s].snlo_roq.data(), 441 * sizeof(double));
+        }
+    }
+
+    auto t_molpot0 = prof_now();
+    double gpu_csr_extra_ms = 0.0;
+    bool gpu_csr_used = false;
+    bool molpot_gpu_ok = false;
+    int molpot_gpu_envs_cnt = 0;
+    int molpot_cpu_envs_cnt = 0;
+
+    if (try_gpu_csr) {
+        std::vector<PhagenGridCell> h_cells(grid.cells.size());
+        for (size_t i = 0; i < grid.cells.size(); ++i) {
+            const auto &c = grid.cells[i];
+            h_cells[i] = {
+                c.start, c.end, c.has_nonzero_crv ? 1 : 0, 0,
+                c.minx, c.maxx, c.miny, c.maxy, c.minz, c.maxz,
+                c.q_sum, c.q_abs, c.cx, c.cy, c.cz, c.rho,
+                c.px, c.py, c.pz, c.mxx, c.mxy, c.mxz, c.myy, c.myz, c.mzz, c.tr_m
+            };
+        }
+        std::vector<PhagenGridMacroCell> h_macros(grid.macro_cells.size());
+        std::vector<int> h_macro_children;
+        for (size_t i = 0; i < grid.macro_cells.size(); ++i) {
+            const auto &mc = grid.macro_cells[i];
+            int coff = static_cast<int>(h_macro_children.size());
+            int ccnt = static_cast<int>(mc.child_cells.size());
+            h_macro_children.insert(h_macro_children.end(), mc.child_cells.begin(), mc.child_cells.end());
+            h_macros[i] = {
+                coff, ccnt, mc.has_nonzero_crv ? 1 : 0, 0,
+                mc.minx, mc.maxx, mc.miny, mc.maxy, mc.minz, mc.maxz,
+                mc.q_sum, mc.q_abs, mc.cx, mc.cy, mc.cz, mc.rho,
+                mc.px, mc.py, mc.pz, mc.mxx, mc.mxy, mc.mxz, mc.myy, mc.myz, mc.mzz, mc.tr_m
+            };
+        }
+        std::vector<double> env_px(n_envs), env_py(n_envs), env_pz(n_envs), env_rlim(n_envs), env_rmax_a(n_envs);
+        for (int e = 0; e < n_envs; ++e) {
+            int a = env_rep[e];
+            env_px[e] = pos_mol[a].x;
+            env_py[e] = pos_mol[a].y;
+            env_pz[e] = pos_mol[a].z;
+            double r_max_a = species[env_sp[e]].rad[env_imax[e] - 1];
+            double r_lim = max_rad439 + r_max_a;
+            if (pot_rcut > 0.0) r_lim = std::min(r_lim, pot_rcut);
+            env_rlim[e] = r_lim;
+            env_rmax_a[e] = r_max_a;
+        }
+        t_molpot0 = prof_now();
+        int rc = phagen_gpu_molpot_grid(
+            n_species, sp_rad_flat.data(), sp_rv.data(), sp_ro.data(), sp_snlo_rv.data(), sp_snlo_roq.data(),
+            sp_r_z1_cut.data(), sp_rad437.data(), sp_rad439.data(), sp_crv.data(),
+            nat_tot, grid.gx.data(), grid.gy.data(), grid.gz.data(), grid.gsp.data(), grid.gorig.data(), grid.gcrv.data(),
+            static_cast<int>(h_cells.size()), h_cells.data(),
+            static_cast<int>(h_macros.size()), h_macros.data(),
+            static_cast<int>(h_macro_children.size()), h_macro_children.data(),
+            grid.cl_minx, grid.cl_maxx, grid.cl_miny, grid.cl_maxy, grid.cl_minz, grid.cl_maxz,
+            n_envs, env_rep.data(), env_sp.data(), env_imax.data(),
+            env_px.data(), env_py.data(), env_pz.data(), env_rlim.data(), env_rmax_a.data(),
+            zpalph_env.data(), rototl_env.data(),
+            gpu_vram_limit_bytes, precision_mode,
+            do_profile ? &gpu_csr_extra_ms : nullptr);
+        if (rc == 0) {
+            gpu_csr_used = true;
+            molpot_gpu_ok = true;
+            molpot_gpu_envs_cnt = n_envs;
+        }
+    }
+
+    std::vector<double> env_tail_slope;
+    std::vector<int> env_nbr_off;
+    std::vector<int> env_z1_end;
+    int nnbr_total = 0;
+    std::unique_ptr<int[]> nbr_sp;
+    std::unique_ptr<double[]> nbr_dist;
+    std::unique_ptr<int[]> nbr_mult;
+
+    if (!gpu_csr_used) {
+        env_tail_slope.assign(n_envs, 0.0);
+        env_nbr_off.assign(n_envs + 1, 0);
+        env_z1_end.assign(n_envs, 0);
+
+        struct PerEnvCSR {
+            double tail_slope = 0.0;
+            std::vector<int> z1_sp, z1_mult;
+            std::vector<double> z1_dist;
+            std::vector<int> z3_sp, z3_mult;
+            std::vector<double> z3_dist;
+        };
+        std::vector<PerEnvCSR> tmp_csr(n_envs);
+
+    #pragma omp parallel
+    {
+        struct RawNbr {
+            int sp;
+            int64_t qd;
+            double d;
+            bool operator<(const RawNbr &o) const {
+                if (sp != o.sp) return sp < o.sp;
+                return qd < o.qd;
+            }
+        };
+        std::vector<RawNbr> raw;
+        if (!skip_sort) raw.reserve(1024);
+        #pragma omp for schedule(dynamic, 4)
+        for (int e = 0; e < n_envs; ++e) {
+            int a = env_rep[e];
+            double r_max_a = species[env_sp[e]].rad[env_imax[e] - 1];
+            double r_lim = max_rad439 + r_max_a;
+            if (pot_rcut > 0.0) r_lim = std::min(r_lim, pot_rcut);
+
+            auto &out = tmp_csr[e];
+            if (!csr_prune) {
+                raw.clear();
+                grid.query_sphere_d2(pos_mol[a], r_lim, [&](int j, int sp_b, double d2) {
+                    if (j == a) return;
+                    const auto &spb = species[sp_b];
+                    double z1_lim = spb.r_z1_cut + r_max_a;
+                    double z2_hi = spb.rad[437] - r_max_a;
+                    if (d2 > z1_lim * z1_lim && d2 < z2_hi * z2_hi) {
+                        if (spb.c_rv != 0.0) out.tail_slope += spb.c_rv / std::sqrt(d2);
+                        return;
+                    }
+                    double d = std::sqrt(d2);
+                    raw.push_back({sp_b, quant_dist(d, 1e5), d});
+                });
+                std::sort(raw.begin(), raw.end());
+            } else {
+                const double max_z1_lim = max_z1_cut + r_max_a;
+                const double min_z2_hi = min_rad437 - r_max_a;
+                const double d2_max_cl = SpatialGrid::aabb_max_dist_sq(
+                    pos_mol[a].x, pos_mol[a].y, pos_mol[a].z,
+                    grid.cl_minx, grid.cl_maxx, grid.cl_miny, grid.cl_maxy, grid.cl_minz, grid.cl_maxz);
+                const double min_z2_pad = std::max(0.0, min_z2_hi - 1.0e-9);
+                const bool zone3_empty = (min_z2_hi > 0.0) && (d2_max_cl < min_z2_pad * min_z2_pad);
+
+                if (skip_sort) {
+                    out.z1_sp.reserve(512);
+                    out.z1_dist.reserve(512);
+                    out.z1_mult.reserve(512);
+                    if (!zone3_empty) {
+                        out.z3_sp.reserve(512);
+                        out.z3_dist.reserve(512);
+                        out.z3_mult.reserve(512);
+                    }
+                    if (zone3_empty) {
+                        const double r_q = std::min(r_lim, max_z1_lim);
+                        grid.query_sphere_d2(pos_mol[a], r_q, [&](int j, int sp_b, double d2) {
+                            if (j == a) return;
+                            const auto &spb = species[sp_b];
+                            double z1_lim = spb.r_z1_cut + r_max_a;
+                            if (d2 <= z1_lim * z1_lim) {
+                                out.z1_sp.push_back(sp_b);
+                                out.z1_dist.push_back(std::sqrt(d2));
+                                out.z1_mult.push_back(1);
+                            }
+                        });
+                        if (r_lim > max_z1_lim) {
+                            grid.accum_zone2_multipole(pos_mol[a], r_lim, max_z1_lim, out.tail_slope);
+                        }
+                        if (n_species > 1) {
+                            // Also cover any species with z1_lim < max_z1_lim inside (z1_lim, max_z1_lim]
+                            grid.query_sphere_d2(pos_mol[a], std::min(r_lim, max_z1_lim), [&](int j, int sp_b, double d2) {
+                                if (j == a) return;
+                                const auto &spb = species[sp_b];
+                                double z1_lim = spb.r_z1_cut + r_max_a;
+                                if (d2 > z1_lim * z1_lim && spb.c_rv != 0.0) {
+                                    out.tail_slope += spb.c_rv / std::sqrt(d2);
+                                }
+                            });
+                        }
+                    } else {
+                        grid.query_csr_zones(pos_mol[a], r_lim, max_z1_lim, min_z2_hi, out.tail_slope,
+                                             [&](int j, int sp_b, double d2) {
+                            if (j == a) return;
+                            const auto &spb = species[sp_b];
+                            double z1_lim = spb.r_z1_cut + r_max_a;
+                            double z2_hi = spb.rad[437] - r_max_a;
+                            if (d2 <= z1_lim * z1_lim) {
+                                out.z1_sp.push_back(sp_b);
+                                out.z1_dist.push_back(std::sqrt(d2));
+                                out.z1_mult.push_back(1);
+                            } else if (d2 < z2_hi * z2_hi) {
+                                if (spb.c_rv != 0.0) out.tail_slope += spb.c_rv / std::sqrt(d2);
+                            } else {
+                                double z3_hi = spb.rad[439] + r_max_a;
+                                if (d2 <= z3_hi * z3_hi) {
+                                    out.z3_sp.push_back(sp_b);
+                                    out.z3_dist.push_back(std::sqrt(d2));
+                                    out.z3_mult.push_back(1);
+                                }
+                            }
+                        });
+                    }
+                    continue;
+                }
+
+                raw.clear();
+                if (zone3_empty) {
+                    const double r_q = std::min(r_lim, max_z1_lim);
+                    grid.query_sphere_d2(pos_mol[a], r_q, [&](int j, int sp_b, double d2) {
+                        if (j == a) return;
+                        const auto &spb = species[sp_b];
+                        double z1_lim = spb.r_z1_cut + r_max_a;
+                        if (d2 <= z1_lim * z1_lim) {
+                            double d = std::sqrt(d2);
+                            raw.push_back({sp_b, quant_dist(d, 1e5), d});
+                        } else if (spb.c_rv != 0.0) {
+                            out.tail_slope += spb.c_rv / std::sqrt(d2);
+                        }
+                    });
+                    if (r_lim > max_z1_lim) {
+                        grid.accum_zone2_multipole(pos_mol[a], r_lim, max_z1_lim, out.tail_slope);
+                    }
+                } else {
+                    grid.query_csr_zones(pos_mol[a], r_lim, max_z1_lim, min_z2_hi, out.tail_slope,
+                                         [&](int j, int sp_b, double d2) {
+                        if (j == a) return;
+                        const auto &spb = species[sp_b];
+                        double z1_lim = spb.r_z1_cut + r_max_a;
+                        double z2_hi = spb.rad[437] - r_max_a;
+                        if (d2 > z1_lim * z1_lim && d2 < z2_hi * z2_hi) {
+                            if (spb.c_rv != 0.0) out.tail_slope += spb.c_rv / std::sqrt(d2);
+                            return;
+                        }
+                        double d = std::sqrt(d2);
+                        raw.push_back({sp_b, quant_dist(d, 1e5), d});
+                    });
+                }
+                std::sort(raw.begin(), raw.end());
+            }
+
+            size_t i = 0;
+            while (i < raw.size()) {
+                int sp_b = raw[i].sp;
+                int64_t qd = raw[i].qd;
+                double d = raw[i].d;
+                int mult = 0;
+                while (i < raw.size() && raw[i].sp == sp_b && raw[i].qd == qd) {
+                    ++mult;
+                    ++i;
+                }
+                const auto &spb = species[sp_b];
+                double z1_lim = spb.r_z1_cut + r_max_a;
+                double z3_hi = spb.rad[439] + r_max_a;
+
+                if (d <= z1_lim) {
+                    out.z1_sp.push_back(sp_b);
+                    out.z1_dist.push_back(d);
+                    out.z1_mult.push_back(mult);
+                } else if (d <= z3_hi) {
+                    out.z3_sp.push_back(sp_b);
+                    out.z3_dist.push_back(d);
+                    out.z3_mult.push_back(mult);
+                }
+            }
+        }
+    }
+
+        for (int e = 0; e < n_envs; ++e) {
+            env_tail_slope[e] = tmp_csr[e].tail_slope;
+            env_nbr_off[e] = nnbr_total;
+            nnbr_total += static_cast<int>(tmp_csr[e].z1_sp.size());
+            env_z1_end[e] = nnbr_total;
+            nnbr_total += static_cast<int>(tmp_csr[e].z3_sp.size());
+        }
+        env_nbr_off[n_envs] = nnbr_total;
+
+        if (nnbr_total > 0) {
+            nbr_sp.reset(new int[nnbr_total]);
+            nbr_dist.reset(new double[nnbr_total]);
+            nbr_mult.reset(new int[nnbr_total]);
+        }
+        #pragma omp parallel for schedule(static) if (n_envs >= 256)
+        for (int e = 0; e < n_envs; ++e) {
+            int off = env_nbr_off[e];
+            int n1 = static_cast<int>(tmp_csr[e].z1_sp.size());
+            int n3 = static_cast<int>(tmp_csr[e].z3_sp.size());
+            if (n1 > 0) {
+                std::memcpy(nbr_sp.get() + off, tmp_csr[e].z1_sp.data(), n1 * sizeof(int));
+                std::memcpy(nbr_dist.get() + off, tmp_csr[e].z1_dist.data(), n1 * sizeof(double));
+                std::memcpy(nbr_mult.get() + off, tmp_csr[e].z1_mult.data(), n1 * sizeof(int));
+            }
+            if (n3 > 0) {
+                std::memcpy(nbr_sp.get() + off + n1, tmp_csr[e].z3_sp.data(), n3 * sizeof(int));
+                std::memcpy(nbr_dist.get() + off + n1, tmp_csr[e].z3_dist.data(), n3 * sizeof(double));
+                std::memcpy(nbr_mult.get() + off + n1, tmp_csr[e].z3_mult.data(), n3 * sizeof(int));
+            }
+            tmp_csr[e] = PerEnvCSR();
+        }
+        { std::vector<PerEnvCSR>().swap(tmp_csr); }
+        t_molpot0 = prof_now();
+    }
+
+    const bool use_molpot_cheb_global = phagen_molpot_cheb_enabled() != 0;
+    const bool use_molpot_z3_global = phagen_molpot_z3_enabled() != 0;
 
     auto eval_molpot_env_cpu = [&](int e) {
         const SpeciesData &spa = species[env_sp[e]];
@@ -3708,111 +4583,202 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
         const int off = env_nbr_off[e];
         const int z1e = env_z1_end[e];
         const int end = env_nbr_off[e + 1];
+        const bool cheb_active = use_molpot_cheb_global && (imax >= 64);
+        const double r_max_a = (imax > 0) ? spa.rad[imax - 1] : 0.0;
+        static thread_local std::vector<int> far_ks;
+        far_ks.clear();
+
+        auto eval_z1_direct_f32 = [&](int k, float *azp, float *art, double *dslope) {
+            const SpeciesData &spb = species[nbr_sp[k]];
+            const double d = nbr_dist[k];
+            const float df = static_cast<float>(d);
+            const float pref_f = static_cast<float>(static_cast<double>(nbr_mult[k]) / (2.0 * d));
+            const float *brad_f = spb.rad_f.data();
+
+            int j_start = 1;
+            if (d > spb.r_z1_cut && d + spa.rad[imax - 1] <= spb.rad[439]) {
+                double r_tail = d - spb.r_z1_cut;
+                j_start = static_cast<int>(
+                    std::upper_bound(spa.rad.begin() + 1, spa.rad.begin() + imax, r_tail) - spa.rad.begin());
+                if (j_start > 1 && spb.c_rv != 0.0) {
+                    double s = spb.c_rv * static_cast<double>(nbr_mult[k]) / d;
+                    dslope[1] += s;
+                    dslope[j_start] -= s;
+                }
+            }
+            if (j_start >= imax) return;
+
+            int j = j_start;
+            float x_init_p = df + spa.rad_f[j];
+            float x_init_m = std::abs(df - spa.rad_f[j]);
+            int idx_p = (x_init_p >= brad_f[1] && x_init_p < brad_f[439]) ? minterp_find_idx_f32(x_init_p, brad_f) : 1;
+            int idx_m = (x_init_m >= brad_f[1] && x_init_m < brad_f[439]) ? minterp_find_idx_f32(x_init_m, brad_f) : 1;
+#if defined(__AVX2__) && defined(__FMA__)
+            const __m256 vdf = _mm256_set1_ps(df);
+            const __m256 vpref = _mm256_set1_ps(pref_f);
+            const __m256 vabs_f = _mm256_set1_ps(-0.0f);
+            for (; j + 8 <= imax; j += 8) {
+                __m256 vrj = _mm256_loadu_ps(spa.rad_f.data() + j);
+                float xp0 = df + spa.rad_f[j], xp7 = df + spa.rad_f[j + 7];
+                float xm0 = std::abs(df - spa.rad_f[j]), xm7 = std::abs(df - spa.rad_f[j + 7]);
+                float xm_lo = std::min(xm0, xm7), xm_hi = std::max(xm0, xm7);
+                if (xp0 > brad_f[idx_p] && xp7 < brad_f[idx_p + 1] &&
+                    xm_lo > brad_f[idx_m] && xm_hi < brad_f[idx_m + 1] &&
+                    ((df >= spa.rad_f[j + 7]) || (df <= spa.rad_f[j]))) {
+                    if (idx_p == idx_m) {
+                        __m256 vdx = _mm256_mul_ps(_mm256_set1_ps(2.0f), _mm256_min_ps(vdf, vrj));
+                        __m256 vxr = _mm256_set1_ps(spb.cubic_xref_f[idx_m]);
+                        __m256 vtm = (df >= spa.rad_f[j + 7])
+                            ? _mm256_sub_ps(_mm256_sub_ps(vdf, vxr), vrj)
+                            : _mm256_sub_ps(_mm256_sub_ps(vrj, vxr), vdf);
+                        __m256 vtp = _mm256_add_ps(vtm, vdx);
+                        __m256 vs = _mm256_add_ps(vtp, vtm);
+                        __m256 vq = _mm256_fmadd_ps(vtp, vtp, _mm256_fmadd_ps(vtp, vtm, _mm256_mul_ps(vtm, vtm)));
+                        __m256 drv = _mm256_fmadd_ps(
+                            vdx,
+                            _mm256_fmadd_ps(vq, _mm256_set1_ps(spb.rv_a3_f[idx_m]),
+                                _mm256_fmadd_ps(vs, _mm256_set1_ps(spb.rv_a2_f[idx_m]), _mm256_set1_ps(spb.rv_a1_f[idx_m]))),
+                            _mm256_mul_ps(_mm256_set1_ps(spb.c_rv_f), vdx));
+                        __m256 dro = _mm256_mul_ps(
+                            vdx,
+                            _mm256_fmadd_ps(vq, _mm256_set1_ps(spb.roq_a3_f[idx_m]),
+                                _mm256_fmadd_ps(vs, _mm256_set1_ps(spb.roq_a2_f[idx_m]), _mm256_set1_ps(spb.roq_a1_f[idx_m]))));
+                        _mm256_storeu_ps(azp + j, _mm256_fmadd_ps(vpref, drv, _mm256_loadu_ps(azp + j)));
+                        _mm256_storeu_ps(art + j, _mm256_fmadd_ps(vpref, dro, _mm256_loadu_ps(art + j)));
+                    } else {
+                        __m256 vxp = _mm256_add_ps(vdf, vrj);
+                        __m256 vxm = _mm256_andnot_ps(vabs_f, _mm256_sub_ps(vdf, vrj));
+                        __m256 vtp = _mm256_sub_ps(vxp, _mm256_set1_ps(spb.cubic_xref_f[idx_p]));
+                        __m256 vtm = _mm256_sub_ps(vxm, _mm256_set1_ps(spb.cubic_xref_f[idx_m]));
+                        __m256 vcrv = _mm256_set1_ps(spb.c_rv_f);
+                        __m256 rvp = _mm256_fmadd_ps(vcrv, vxp,
+                            _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp,
+                                _mm256_set1_ps(spb.rv_a3_f[idx_p]), _mm256_set1_ps(spb.rv_a2_f[idx_p])),
+                                _mm256_set1_ps(spb.rv_a1_f[idx_p])), _mm256_set1_ps(spb.rv_a0_f[idx_p])));
+                        __m256 rvm = _mm256_fmadd_ps(vcrv, vxm,
+                            _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm,
+                                _mm256_set1_ps(spb.rv_a3_f[idx_m]), _mm256_set1_ps(spb.rv_a2_f[idx_m])),
+                                _mm256_set1_ps(spb.rv_a1_f[idx_m])), _mm256_set1_ps(spb.rv_a0_f[idx_m])));
+                        __m256 rop = _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp,
+                            _mm256_set1_ps(spb.roq_a3_f[idx_p]), _mm256_set1_ps(spb.roq_a2_f[idx_p])),
+                            _mm256_set1_ps(spb.roq_a1_f[idx_p])), _mm256_set1_ps(spb.roq_a0_f[idx_p]));
+                        __m256 rom = _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm,
+                            _mm256_set1_ps(spb.roq_a3_f[idx_m]), _mm256_set1_ps(spb.roq_a2_f[idx_m])),
+                            _mm256_set1_ps(spb.roq_a1_f[idx_m])), _mm256_set1_ps(spb.roq_a0_f[idx_m]));
+                        _mm256_storeu_ps(azp + j, _mm256_fmadd_ps(vpref, _mm256_sub_ps(rvp, rvm), _mm256_loadu_ps(azp + j)));
+                        _mm256_storeu_ps(art + j, _mm256_fmadd_ps(vpref, _mm256_sub_ps(rop, rom), _mm256_loadu_ps(art + j)));
+                    }
+                    continue;
+                }
+                for (int jj = j; jj < j + 8; ++jj) {
+                    float drv = 0.0f, dro = 0.0f;
+                    minterp_diff_scalar_f32(df, spa.rad_f[jj], spb, true, idx_p, idx_m, drv, dro);
+                    azp[jj] += pref_f * drv;
+                    art[jj] += pref_f * dro;
+                }
+            }
+#endif
+            for (; j < imax; ++j) {
+                float drv = 0.0f, dro = 0.0f;
+                minterp_diff_scalar_f32(df, spa.rad_f[j], spb, true, idx_p, idx_m, drv, dro);
+                azp[j] += pref_f * drv;
+                art[j] += pref_f * dro;
+            }
+        };
 
         if (precision_mode == PHAGEN_PRECISION_SINGLE) {
             float acc_zp_f[448]{};
             float acc_rt_f[448]{};
             double diff_slope[442]{};
+            double diff_const[442]{};
             for (int k = off; k < z1e; ++k) {
                 const SpeciesData &spb = species[nbr_sp[k]];
                 const double d = nbr_dist[k];
-                const float df = static_cast<float>(d);
-                const float pref_f = static_cast<float>(static_cast<double>(nbr_mult[k]) / (2.0 * d));
-                const float *brad_f = spb.rad_f.data();
-
-                int j_start = 1;
-                if (d > spb.r_z1_cut && d + spa.rad[imax - 1] <= spb.rad[439]) {
-                    double r_tail = d - spb.r_z1_cut;
-                    j_start = static_cast<int>(
-                        std::upper_bound(spa.rad.begin() + 1, spa.rad.begin() + imax, r_tail) - spa.rad.begin());
-                    if (j_start > 1 && spb.c_rv != 0.0) {
-                        double s = spb.c_rv * static_cast<double>(nbr_mult[k]) / d;
-                        diff_slope[1] += s;
-                        diff_slope[j_start] -= s;
-                    }
+                if (cheb_active && d >= 1.4 * r_max_a && d + r_max_a <= spb.rad[439] &&
+                    (use_molpot_z3_global || d <= spb.r_z1_cut)) {
+                    far_ks.push_back(k);
+                    continue;
                 }
-                if (j_start >= imax) continue;
-
-                int j = j_start;
-                float x_init_p = df + spa.rad_f[j];
-                float x_init_m = std::abs(df - spa.rad_f[j]);
-                int idx_p = (x_init_p >= brad_f[1] && x_init_p < brad_f[439]) ? minterp_find_idx_f32(x_init_p, brad_f) : 1;
-                int idx_m = (x_init_m >= brad_f[1] && x_init_m < brad_f[439]) ? minterp_find_idx_f32(x_init_m, brad_f) : 1;
-#if defined(__AVX2__) && defined(__FMA__)
-                const __m256 vdf = _mm256_set1_ps(df);
-                const __m256 vpref = _mm256_set1_ps(pref_f);
-                const __m256 vabs_f = _mm256_set1_ps(-0.0f);
-                for (; j + 8 <= imax; j += 8) {
-                    __m256 vrj = _mm256_loadu_ps(spa.rad_f.data() + j);
-                    float xp0 = df + spa.rad_f[j], xp7 = df + spa.rad_f[j + 7];
-                    float xm0 = std::abs(df - spa.rad_f[j]), xm7 = std::abs(df - spa.rad_f[j + 7]);
-                    float xm_lo = std::min(xm0, xm7), xm_hi = std::max(xm0, xm7);
-                    if (xp0 > brad_f[idx_p] && xp7 < brad_f[idx_p + 1] &&
-                        xm_lo > brad_f[idx_m] && xm_hi < brad_f[idx_m + 1] &&
-                        ((df >= spa.rad_f[j + 7]) || (df <= spa.rad_f[j]))) {
-                        if (idx_p == idx_m) {
-                            __m256 vdx = _mm256_mul_ps(_mm256_set1_ps(2.0f), _mm256_min_ps(vdf, vrj));
-                            __m256 vxr = _mm256_set1_ps(spb.cubic_xref_f[idx_m]);
-                            __m256 vtm = (df >= spa.rad_f[j + 7])
-                                ? _mm256_sub_ps(_mm256_sub_ps(vdf, vxr), vrj)
-                                : _mm256_sub_ps(_mm256_sub_ps(vrj, vxr), vdf);
-                            __m256 vtp = _mm256_add_ps(vtm, vdx);
-                            __m256 vs = _mm256_add_ps(vtp, vtm);
-                            __m256 vq = _mm256_fmadd_ps(vtp, vtp, _mm256_fmadd_ps(vtp, vtm, _mm256_mul_ps(vtm, vtm)));
-                            __m256 drv = _mm256_fmadd_ps(
-                                vdx,
-                                _mm256_fmadd_ps(vq, _mm256_set1_ps(spb.rv_a3_f[idx_m]),
-                                    _mm256_fmadd_ps(vs, _mm256_set1_ps(spb.rv_a2_f[idx_m]), _mm256_set1_ps(spb.rv_a1_f[idx_m]))),
-                                _mm256_mul_ps(_mm256_set1_ps(spb.c_rv_f), vdx));
-                            __m256 dro = _mm256_mul_ps(
-                                vdx,
-                                _mm256_fmadd_ps(vq, _mm256_set1_ps(spb.roq_a3_f[idx_m]),
-                                    _mm256_fmadd_ps(vs, _mm256_set1_ps(spb.roq_a2_f[idx_m]), _mm256_set1_ps(spb.roq_a1_f[idx_m]))));
-                            _mm256_storeu_ps(acc_zp_f + j, _mm256_fmadd_ps(vpref, drv, _mm256_loadu_ps(acc_zp_f + j)));
-                            _mm256_storeu_ps(acc_rt_f + j, _mm256_fmadd_ps(vpref, dro, _mm256_loadu_ps(acc_rt_f + j)));
-                        } else {
-                            __m256 vxp = _mm256_add_ps(vdf, vrj);
-                            __m256 vxm = _mm256_andnot_ps(vabs_f, _mm256_sub_ps(vdf, vrj));
-                            __m256 vtp = _mm256_sub_ps(vxp, _mm256_set1_ps(spb.cubic_xref_f[idx_p]));
-                            __m256 vtm = _mm256_sub_ps(vxm, _mm256_set1_ps(spb.cubic_xref_f[idx_m]));
-                            __m256 vcrv = _mm256_set1_ps(spb.c_rv_f);
-                            __m256 rvp = _mm256_fmadd_ps(vcrv, vxp,
-                                _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp,
-                                    _mm256_set1_ps(spb.rv_a3_f[idx_p]), _mm256_set1_ps(spb.rv_a2_f[idx_p])),
-                                    _mm256_set1_ps(spb.rv_a1_f[idx_p])), _mm256_set1_ps(spb.rv_a0_f[idx_p])));
-                            __m256 rvm = _mm256_fmadd_ps(vcrv, vxm,
-                                _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm,
-                                    _mm256_set1_ps(spb.rv_a3_f[idx_m]), _mm256_set1_ps(spb.rv_a2_f[idx_m])),
-                                    _mm256_set1_ps(spb.rv_a1_f[idx_m])), _mm256_set1_ps(spb.rv_a0_f[idx_m])));
-                            __m256 rop = _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp, _mm256_fmadd_ps(vtp,
-                                _mm256_set1_ps(spb.roq_a3_f[idx_p]), _mm256_set1_ps(spb.roq_a2_f[idx_p])),
-                                _mm256_set1_ps(spb.roq_a1_f[idx_p])), _mm256_set1_ps(spb.roq_a0_f[idx_p]));
-                            __m256 rom = _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm, _mm256_fmadd_ps(vtm,
-                                _mm256_set1_ps(spb.roq_a3_f[idx_m]), _mm256_set1_ps(spb.roq_a2_f[idx_m])),
-                                _mm256_set1_ps(spb.roq_a1_f[idx_m])), _mm256_set1_ps(spb.roq_a0_f[idx_m]));
-                            _mm256_storeu_ps(acc_zp_f + j, _mm256_fmadd_ps(vpref, _mm256_sub_ps(rvp, rvm), _mm256_loadu_ps(acc_zp_f + j)));
-                            _mm256_storeu_ps(acc_rt_f + j, _mm256_fmadd_ps(vpref, _mm256_sub_ps(rop, rom), _mm256_loadu_ps(acc_rt_f + j)));
-                        }
-                        continue;
-                    }
-                    for (int jj = j; jj < j + 8; ++jj) {
+                eval_z1_direct_f32(k, acc_zp_f, acc_rt_f, diff_slope);
+            }
+            if (far_ks.size() >= 4) {
+                const auto &tbl = get_molpot_cheb_tables();
+                const float rmax_f = static_cast<float>(r_max_a);
+                float r_nodes[MOLPOT_CHEB_M];
+                for (int m = 0; m < MOLPOT_CHEB_M; ++m) r_nodes[m] = rmax_f * tbl.rhat_f[m];
+                float S_rv[MOLPOT_CHEB_M]{}, S_ro[MOLPOT_CHEB_M]{};
+                for (int k : far_ks) {
+                    const SpeciesData &spb = species[nbr_sp[k]];
+                    const double d = nbr_dist[k];
+                    const float df = static_cast<float>(d);
+                    const float pref_f = static_cast<float>(static_cast<double>(nbr_mult[k]) / (2.0 * d));
+                    const float *brad_f = spb.rad_f.data();
+                    int idx_p = minterp_find_idx_f32(df + r_nodes[0], brad_f);
+                    int idx_m = minterp_find_idx_f32(std::abs(df - r_nodes[0]), brad_f);
+                    for (int m = 0; m < MOLPOT_CHEB_M; ++m) {
+                        const float rm = r_nodes[m];
                         float drv = 0.0f, dro = 0.0f;
-                        minterp_diff_scalar_f32(df, spa.rad_f[jj], spb, true, idx_p, idx_m, drv, dro);
-                        acc_zp_f[jj] += pref_f * drv;
-                        acc_rt_f[jj] += pref_f * dro;
+                        minterp_diff_scalar_f32(df, rm, spb, true, idx_p, idx_m, drv, dro);
+                        const float w = pref_f / rm;
+                        S_rv[m] += w * drv;
+                        S_ro[m] += w * dro;
                     }
                 }
-#endif
-                for (; j < imax; ++j) {
-                    float drv = 0.0f, dro = 0.0f;
-                    minterp_diff_scalar_f32(df, spa.rad_f[j], spb, true, idx_p, idx_m, drv, dro);
-                    acc_zp_f[j] += pref_f * drv;
-                    acc_rt_f[j] += pref_f * dro;
+                float c_rv[MOLPOT_CHEB_M]{}, c_ro[MOLPOT_CHEB_M]{};
+                for (int kc = 0; kc < MOLPOT_CHEB_M; ++kc) {
+                    float arv = 0.0f, aro = 0.0f;
+                    for (int m = 0; m < MOLPOT_CHEB_M; ++m) {
+                        const float cm = tbl.cmat_f[kc * MOLPOT_CHEB_M + m];
+                        arv += cm * S_rv[m];
+                        aro += cm * S_ro[m];
+                    }
+                    c_rv[kc] = arv;
+                    c_ro[kc] = aro;
                 }
+                const float tail_rv = (std::abs(c_rv[10]) + std::abs(c_rv[11])) / std::max(std::abs(c_rv[0]), 1.0e-12f);
+                const float tail_ro = (std::abs(c_ro[10]) + std::abs(c_ro[11])) / std::max(std::abs(c_ro[0]), 1.0e-12f);
+                if (tail_rv <= static_cast<float>(MOLPOT_CHEB_TAU_CERT) &&
+                    tail_ro <= static_cast<float>(MOLPOT_CHEB_TAU_CERT)) {
+                    const float inv_rmax2 = 1.0f / (rmax_f * rmax_f);
+                    for (int j = 1; j < imax; ++j) {
+                        const float rj = spa.rad_f[j];
+                        const float tj = 2.0f * (rj * rj) * inv_rmax2 - 1.0f;
+                        acc_zp_f[j] += rj * clenshaw12_f(tj, c_rv);
+                        acc_rt_f[j] += rj * clenshaw12_f(tj, c_ro);
+                    }
+                } else {
+                    for (int k : far_ks) eval_z1_direct_f32(k, acc_zp_f, acc_rt_f, diff_slope);
+                }
+            } else {
+                for (int k : far_ks) eval_z1_direct_f32(k, acc_zp_f, acc_rt_f, diff_slope);
             }
             for (int k = z1e; k < end; ++k) {
                 const SpeciesData &spb = species[nbr_sp[k]];
                 const double d = nbr_dist[k];
+                if (use_molpot_z3_global && d - r_max_a >= spb.r_z1_cut && imax > 1) {
+                    const double mult_d = static_cast<double>(nbr_mult[k]);
+                    const double delta440 = spb.snlo_rv[440] - spb.snlo_rv[439];
+                    const double s_full = spb.c_rv * mult_d / d;
+                    const double s_half = 0.5 * s_full;
+                    const double c_off = (mult_d / (2.0 * d)) * (delta440 + spb.c_rv * (spb.rad[439] - d));
+                    if (d <= spb.rad[439]) {
+                        const int j_cut = static_cast<int>(
+                            std::upper_bound(spa.rad.begin() + 1, spa.rad.begin() + imax, spb.rad[439] - d) - spa.rad.begin());
+                        diff_slope[1] += s_full;
+                        if (j_cut < imax) {
+                            diff_slope[j_cut] -= s_half;
+                            diff_const[j_cut] += c_off;
+                        }
+                    } else {
+                        const int j_lo = static_cast<int>(
+                            std::lower_bound(spa.rad.begin() + 1, spa.rad.begin() + imax, d - spb.rad[439]) - spa.rad.begin());
+                        if (j_lo < imax) {
+                            diff_slope[j_lo] += s_half;
+                            diff_const[j_lo] += c_off;
+                        }
+                    }
+                    continue;
+                }
                 const float df = static_cast<float>(d);
                 const float pref_f = static_cast<float>(static_cast<double>(nbr_mult[k]) / (2.0 * d));
                 const float *brad_f = spb.rad_f.data();
@@ -3874,10 +4840,12 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
             rt[0] = spa.ro[0];
             const double ts = env_tail_slope[e];
             double cur_slope = ts;
+            double cur_const = 0.0;
             for (int j = 1; j < imax; ++j) {
                 cur_slope += diff_slope[j];
+                cur_const += diff_const[j];
                 double rj = spa.rad[j];
-                zp[j] = static_cast<double>(acc_zp_f[j]) + cur_slope * rj + spa.rv[j];
+                zp[j] = static_cast<double>(acc_zp_f[j]) + cur_slope * rj + cur_const + spa.rv[j];
                 rt[j] = static_cast<double>(acc_rt_f[j]) * rj + spa.ro[j];
             }
             return;
@@ -3886,8 +4854,9 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
         double acc_zp[441]{};
         double acc_rt[441]{};
         double diff_slope[442]{};
+        double diff_const[442]{};
 
-        for (int k = off; k < z1e; ++k) {
+        auto eval_z1_direct_f64 = [&](int k) {
             const SpeciesData &spb = species[nbr_sp[k]];
             const double d = nbr_dist[k];
             const double pref = static_cast<double>(nbr_mult[k]) / (2.0 * d);
@@ -3906,7 +4875,7 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                     diff_slope[j_start] -= s;
                 }
             }
-            if (j_start >= imax) continue;
+            if (j_start >= imax) return;
 
             int j = j_start;
             double x_init_p = d + spa.rad[j];
@@ -3980,10 +4949,102 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                 acc_zp[j] += pref * (rv_p - rv_m);
                 acc_rt[j] += pref * (ro_p - ro_m);
             }
+        };
+
+        for (int k = off; k < z1e; ++k) {
+            const SpeciesData &spb = species[nbr_sp[k]];
+            const double d = nbr_dist[k];
+            if (cheb_active && d >= 1.4 * r_max_a && d + r_max_a <= spb.rad[439] &&
+                (use_molpot_z3_global || d <= spb.r_z1_cut)) {
+                far_ks.push_back(k);
+                continue;
+            }
+            eval_z1_direct_f64(k);
+        }
+        if (far_ks.size() >= 4) {
+            const auto &tbl = get_molpot_cheb_tables();
+            double r_nodes[MOLPOT_CHEB_M];
+            for (int m = 0; m < MOLPOT_CHEB_M; ++m) r_nodes[m] = r_max_a * tbl.rhat[m];
+            double S_rv[MOLPOT_CHEB_M]{}, S_ro[MOLPOT_CHEB_M]{};
+            for (int k : far_ks) {
+                const SpeciesData &spb = species[nbr_sp[k]];
+                const double d = nbr_dist[k];
+                const double pref = static_cast<double>(nbr_mult[k]) / (2.0 * d);
+                const double *brad = spb.rad.data();
+                const double *brv = spb.snlo_rv.data();
+                const double *bro = spb.snlo_roq.data();
+                int idx_p = minterp_find_idx(d + r_nodes[0], brad);
+                int idx_m = minterp_find_idx(std::abs(d - r_nodes[0]), brad);
+                for (int m = 0; m < MOLPOT_CHEB_M; ++m) {
+                    const double rm = r_nodes[m];
+                    double rv_p = 0.0, ro_p = 0.0, rv_m = 0.0, ro_m = 0.0;
+                    minterp_cubic_pair(d + rm, idx_p, brad, brv, bro, spb.cubic_xref.data(),
+                                       spb.rv_a0.data(), spb.rv_a1.data(), spb.rv_a2.data(), spb.rv_a3.data(),
+                                       spb.roq_a0.data(), spb.roq_a1.data(), spb.roq_a2.data(), spb.roq_a3.data(),
+                                       rv_p, ro_p);
+                    minterp_cubic_pair(std::abs(d - rm), idx_m, brad, brv, bro, spb.cubic_xref.data(),
+                                       spb.rv_a0.data(), spb.rv_a1.data(), spb.rv_a2.data(), spb.rv_a3.data(),
+                                       spb.roq_a0.data(), spb.roq_a1.data(), spb.roq_a2.data(), spb.roq_a3.data(),
+                                       rv_m, ro_m);
+                    const double w = pref / rm;
+                    S_rv[m] += w * (rv_p - rv_m);
+                    S_ro[m] += w * (ro_p - ro_m);
+                }
+            }
+            double c_rv[MOLPOT_CHEB_M]{}, c_ro[MOLPOT_CHEB_M]{};
+            for (int kc = 0; kc < MOLPOT_CHEB_M; ++kc) {
+                double arv = 0.0, aro = 0.0;
+                for (int m = 0; m < MOLPOT_CHEB_M; ++m) {
+                    const double cm = tbl.cmat[kc * MOLPOT_CHEB_M + m];
+                    arv += cm * S_rv[m];
+                    aro += cm * S_ro[m];
+                }
+                c_rv[kc] = arv;
+                c_ro[kc] = aro;
+            }
+            const double tail_rv = (std::abs(c_rv[10]) + std::abs(c_rv[11])) / std::max(std::abs(c_rv[0]), 1.0e-12);
+            const double tail_ro = (std::abs(c_ro[10]) + std::abs(c_ro[11])) / std::max(std::abs(c_ro[0]), 1.0e-12);
+            if (tail_rv <= MOLPOT_CHEB_TAU_CERT && tail_ro <= MOLPOT_CHEB_TAU_CERT) {
+                const double inv_rmax2 = 1.0 / (r_max_a * r_max_a);
+                for (int j = 1; j < imax; ++j) {
+                    const double rj = spa.rad[j];
+                    const double tj = 2.0 * (rj * rj) * inv_rmax2 - 1.0;
+                    acc_zp[j] += rj * clenshaw12_d(tj, c_rv);
+                    acc_rt[j] += rj * clenshaw12_d(tj, c_ro);
+                }
+            } else {
+                for (int k : far_ks) eval_z1_direct_f64(k);
+            }
+        } else {
+            for (int k : far_ks) eval_z1_direct_f64(k);
         }
         for (int k = z1e; k < end; ++k) {
             const SpeciesData &spb = species[nbr_sp[k]];
             const double d = nbr_dist[k];
+            if (use_molpot_z3_global && d - r_max_a >= spb.r_z1_cut && imax > 1) {
+                const double mult_d = static_cast<double>(nbr_mult[k]);
+                const double delta440 = spb.snlo_rv[440] - spb.snlo_rv[439];
+                const double s_full = spb.c_rv * mult_d / d;
+                const double s_half = 0.5 * s_full;
+                const double c_off = (mult_d / (2.0 * d)) * (delta440 + spb.c_rv * (spb.rad[439] - d));
+                if (d <= spb.rad[439]) {
+                    const int j_cut = static_cast<int>(
+                        std::upper_bound(spa.rad.begin() + 1, spa.rad.begin() + imax, spb.rad[439] - d) - spa.rad.begin());
+                    diff_slope[1] += s_full;
+                    if (j_cut < imax) {
+                        diff_slope[j_cut] -= s_half;
+                        diff_const[j_cut] += c_off;
+                    }
+                } else {
+                    const int j_lo = static_cast<int>(
+                        std::lower_bound(spa.rad.begin() + 1, spa.rad.begin() + imax, d - spb.rad[439]) - spa.rad.begin());
+                    if (j_lo < imax) {
+                        diff_slope[j_lo] += s_half;
+                        diff_const[j_lo] += c_off;
+                    }
+                }
+                continue;
+            }
             const double pref = static_cast<double>(nbr_mult[k]) / (2.0 * d);
             const double *brad = spb.rad.data();
             const double *brv = spb.snlo_rv.data();
@@ -4058,10 +5119,12 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
         rt[0] = spa.ro[0];
         const double ts = env_tail_slope[e];
         double cur_slope = ts;
+        double cur_const = 0.0;
         for (int j = 1; j < imax; ++j) {
             cur_slope += diff_slope[j];
+            cur_const += diff_const[j];
             double rj = spa.rad[j];
-            zp[j] = acc_zp[j] + cur_slope * rj + spa.rv[j];
+            zp[j] = acc_zp[j] + cur_slope * rj + cur_const + spa.rv[j];
             rt[j] = acc_rt[j] * rj + spa.ro[j];
         }
     };
@@ -4102,33 +5165,16 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
         rsc_env[e] = rsc_val;
     };
 
-    std::vector<double> sp_rad_flat, sp_rv, sp_ro, sp_snlo_rv, sp_snlo_roq;
-    if (allow_gpu) {
-        phagen_gpu_session_begin(gpu_vram_limit_bytes);
-        sp_rad_flat.resize(static_cast<size_t>(n_species) * 441);
-        sp_rv.resize(static_cast<size_t>(n_species) * 441);
-        sp_ro.resize(static_cast<size_t>(n_species) * 441);
-        sp_snlo_rv.resize(static_cast<size_t>(n_species) * 441);
-        sp_snlo_roq.resize(static_cast<size_t>(n_species) * 441);
-        for (int s = 0; s < n_species; ++s) {
-            std::memcpy(sp_rad_flat.data() + static_cast<size_t>(s) * 441, species[s].rad.data(), 441 * sizeof(double));
-            std::memcpy(sp_rv.data() + static_cast<size_t>(s) * 441, species[s].rv.data(), 441 * sizeof(double));
-            std::memcpy(sp_ro.data() + static_cast<size_t>(s) * 441, species[s].ro.data(), 441 * sizeof(double));
-            std::memcpy(sp_snlo_rv.data() + static_cast<size_t>(s) * 441, species[s].snlo_rv.data(), 441 * sizeof(double));
-            std::memcpy(sp_snlo_roq.data() + static_cast<size_t>(s) * 441, species[s].snlo_roq.data(), 441 * sizeof(double));
-        }
-    }
-
-    bool molpot_gpu_ok = false;
-    int molpot_gpu_envs_cnt = 0;
-    int molpot_cpu_envs_cnt = 0;
-    if (allow_gpu && backend_req_mode == 2) {
+    if (gpu_csr_used) {
+        #pragma omp parallel for schedule(dynamic, 4)
+        for (int e = 0; e < n_envs; ++e) post_molpot_env(e);
+    } else if (allow_gpu && backend_req_mode == 2) {
         int rc = phagen_gpu_molpot(
             n_species, sp_rad_flat.data(), sp_rv.data(), sp_ro.data(),
             sp_snlo_rv.data(), sp_snlo_roq.data(),
             n_envs, env_sp.data(), env_imax.data(), env_tail_slope.data(),
             env_nbr_off.data(), env_z1_end.data(),
-            nbr_sp.data(), nbr_dist.data(), nbr_mult.data(),
+            nbr_sp.get(), nbr_dist.get(), nbr_mult.get(),
             zpalph_env.data(), rototl_env.data(), gpu_vram_limit_bytes, precision_mode);
         if (rc == 0) {
             molpot_gpu_ok = true;
@@ -4168,7 +5214,7 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                     sp_snlo_rv.data(), sp_snlo_roq.data(),
                     take, env_sp.data() + beg, env_imax.data() + beg, env_tail_slope.data() + beg,
                     sub_nbr_off.data(), sub_z1_end.data(),
-                    nbr_sp.data() + base, nbr_dist.data() + base, nbr_mult.data() + base,
+                    nbr_sp.get() + base, nbr_dist.get() + base, nbr_mult.get() + base,
                     zpalph_env.data() + static_cast<size_t>(beg) * 441,
                     rototl_env.data() + static_cast<size_t>(beg) * 441,
                     gpu_vram_limit_bytes, precision_mode);
@@ -5176,6 +6222,15 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                                  static_cast<size_t>(kxe) * n_envs > 16);
         const bool h_guard_vxc = (precision_mode != PHAGEN_PRECISION_SINGLE);
         const bool h_pipe_fp32 = (precision_mode == PHAGEN_PRECISION_SINGLE);
+        const bool h_use_cheb = (precision_mode != PHAGEN_PRECISION_SINGLE) && (irho != 0) &&
+                                (nedhlp == 0) && (phagen_vxc_cheb_should_use(n_envs) != 0);
+
+        std::vector<HlChebTable> cheb_all(h_use_cheb ? kxe : 0);
+        if (h_use_cheb) {
+            for (int ie = 0; ie < kxe; ++ie) {
+                cheb_all[ie].build(eken_all[ie]);
+            }
+        }
 
         std::vector<double> ref_vxc_re, ref_vxc_im;
         if (irho != 0) {
@@ -5242,9 +6297,15 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                 double vi = cfg.gamma;
                 if (irho != 0) {
                     double rsp = rsv[k];
+                    double re_cheb = 0.0;
                     if (k <= km_ref && std::abs(rsp - rs_ref[k]) <= 1.0e-9 * rs_ref[k]) {
                         vr += re_ref[k];
                         if (imvhl != 0) vi += im_ref[k];
+                    } else if (h_use_cheb && cheb_all[ie].eval(rsp, eken, re_cheb)) {
+                        vr += re_cheb;
+                        if (imvhl != 0) {
+                            vi += h_vxc_fp32 ? eval_hl_imag32(rsp, eken) : eval_hl_imag(rsp, eken);
+                        }
                     } else {
                         double re_xc = 0.0;
                         if (h_vxc_fp32) eval_hl_real32_scalar(rsp, eken, nedhlp, re_xc, h_guard_vxc);
@@ -5617,22 +6678,26 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                         sub_tmat_a.assign(static_cast<size_t>(kxe) * sub_nc * sub_l_stride, {0.0, 0.0});
                     }
 
-                    int rc = phagen_gpu_vxc_llmesh_vrel_continuum(
-                        rel_mode, n_species, sp_rad_flat.data(), sub_n_envs,
-                        env_sp.data() + beg, env_z.data() + beg, env_kmax_max.data() + beg,
-                        vcoul_env.data() + static_cast<size_t>(beg) * 441,
-                        (irho != 0) ? (rs_vxc_env.data() + static_cast<size_t>(beg) * 441) : nullptr,
-                        irho, imvhl, nedhlp, cfg.gamma, vcons, eftr, rsint,
-                        sub_nc, sub_center_sp.data(), sub_center_env.data(), sub_center_z.data(),
-                        sub_kmax_hs.data(), sub_rs_mt.data(), sub_kmx_ll.data(), sub_kplx_ll.data(),
-                        sub_hx_ll.data(), rx_stride, llm_alpha, llm_beta,
-                        kxe, e_ryd.data(), sub_lmax_ie_ia.data(), sub_max_lmax,
-                        0,
-                        sub_ev_re.data(), reinterpret_cast<double *>(sub_xe.data()),
-                        reinterpret_cast<double *>(sub_tmat_p.data()),
-                        (rel_mode == 2) ? reinterpret_cast<double *>(sub_tmat_a.data()) : nullptr,
-                        nullptr, nullptr, nullptr, nullptr,
-                        gpu_vram_limit_bytes, precision_mode);
+                    int rc = 0;
+                    {
+                        ScopedVxcChebOverride cheb_scope(h_use_cheb ? 1 : 0);
+                        rc = phagen_gpu_vxc_llmesh_vrel_continuum(
+                            rel_mode, n_species, sp_rad_flat.data(), sub_n_envs,
+                            env_sp.data() + beg, env_z.data() + beg, env_kmax_max.data() + beg,
+                            vcoul_env.data() + static_cast<size_t>(beg) * 441,
+                            (irho != 0) ? (rs_vxc_env.data() + static_cast<size_t>(beg) * 441) : nullptr,
+                            irho, imvhl, nedhlp, cfg.gamma, vcons, eftr, rsint,
+                            sub_nc, sub_center_sp.data(), sub_center_env.data(), sub_center_z.data(),
+                            sub_kmax_hs.data(), sub_rs_mt.data(), sub_kmx_ll.data(), sub_kplx_ll.data(),
+                            sub_hx_ll.data(), rx_stride, llm_alpha, llm_beta,
+                            kxe, e_ryd.data(), sub_lmax_ie_ia.data(), sub_max_lmax,
+                            0,
+                            sub_ev_re.data(), reinterpret_cast<double *>(sub_xe.data()),
+                            reinterpret_cast<double *>(sub_tmat_p.data()),
+                            (rel_mode == 2) ? reinterpret_cast<double *>(sub_tmat_a.data()) : nullptr,
+                            nullptr, nullptr, nullptr, nullptr,
+                            gpu_vram_limit_bytes, precision_mode);
+                    }
                     if (rc == 0) {
                         for (int ie = 0; ie < kxe; ++ie) {
                             for (int sc = 0; sc < sub_nc; ++sc) {
@@ -5732,6 +6797,8 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
 
     const bool guard_vxc = (precision_mode != PHAGEN_PRECISION_SINGLE);
     const bool pipe_fp32 = (precision_mode == PHAGEN_PRECISION_SINGLE);
+    const bool use_vxc_cheb_cpu = !use_hl_spline && (irho != 0) && (nedhlp == 0) &&
+                                  (phagen_vxc_cheb_should_use(n_envs) != 0);
     t_llmesh1 = prof_now();
     for (int e0 = 0; e0 < kxe; e0 += static_cast<int>(max_e_batch)) {
         int nb_e = std::min(kxe - e0, static_cast<int>(max_e_batch));
@@ -5746,6 +6813,7 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
 
             std::vector<double> eken_sub(sub_ne);
             std::vector<NaturalLogSpline> splines_sub(sub_ne);
+            std::vector<HlChebTable> cheb_sub(use_vxc_cheb_cpu ? sub_ne : 0);
             for (int sb = 0; sb < sub_ne; ++sb) {
                 int ie = e0 + be0 + sb;
                 double e_val = e_ryd[ie];
@@ -5757,6 +6825,8 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                     if (imvhl != 0) im_int = eval_hl_imag(rsint, eken);
                     if (use_hl_spline && nedhlp == 0 && rs_max > rs_min) {
                         splines_sub[sb].build(rs_min, rs_max, 512, eken, 0);
+                    } else if (use_vxc_cheb_cpu) {
+                        cheb_sub[sb].build(eken);
                     }
                 }
                 std::complex<double> vcon_e(vcons + re_int, im_int + cfg.gamma);
@@ -5819,12 +6889,18 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                     double vi = cfg.gamma;
                     if (irho != 0) {
                         double rsp = rsv[k];
+                        double re_cheb = 0.0;
                         if (use_hl_spline && nedhlp == 0 && rs_max > rs_min) {
                             vr += splines_sub[sb].eval(rsp);
                             if (imvhl != 0) vi += eval_hl_imag(rsp, eken);
                         } else if (k <= km_ref && std::abs(rsp - rs_ref[k]) <= 1.0e-9 * rs_ref[k]) {
                             vr += re_ref[k];
                             if (imvhl != 0) vi += im_ref[k];
+                        } else if (use_vxc_cheb_cpu && cheb_sub[sb].eval(rsp, eken, re_cheb)) {
+                            vr += re_cheb;
+                            if (imvhl != 0) {
+                                vi += vxc_use_fp32 ? eval_hl_imag32(rsp, eken) : eval_hl_imag(rsp, eken);
+                            }
                         } else {
                             double re_xc = 0.0;
                             if (vxc_use_fp32) eval_hl_real32_scalar(rsp, eken, nedhlp, re_xc, guard_vxc);
@@ -6216,6 +7292,22 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
             unique_entries.push_back(e);
         }
 
+        const bool use_rad_cache = phagen_plot_cache_enabled() != 0;
+        std::vector<std::vector<std::string>> sp_rad_prefix;
+        if (use_rad_cache) {
+            sp_rad_prefix.resize(n_species);
+            for (int s = 0; s < n_species; ++s) {
+                sp_rad_prefix[s].resize(441);
+                for (int k = 1; k < 441; ++k) {
+                    std::string &p = sp_rad_prefix[s][k];
+                    p.reserve(28);
+                    append_spaces(p, 2);
+                    append_sci_upper(p, species[s].rad[k], 16, 24);
+                    append_spaces(p, 2);
+                }
+            }
+        }
+
         const int nu = static_cast<int>(unique_entries.size());
         std::vector<std::string> plot_chunks(nu);
         #pragma omp parallel for schedule(dynamic, 8) if (nu >= 32)
@@ -6238,12 +7330,17 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                                      sym, e.dist, rx_rel, ry_rel, rz_rel);
             if (hlen > 0) s.append(hdr, static_cast<size_t>(hlen));
 
-            const auto &sp = species[center_sp[c]];
+            const int sp_idx = center_sp[c];
+            const auto &sp = species[sp_idx];
             const double *vc = vcoul_env.data() + static_cast<size_t>(center_env[c]) * 441;
             for (int k = 1; k <= km; ++k) {
-                append_spaces(s, 2);
-                append_sci_upper(s, sp.rad[k], 16, 24);
-                append_spaces(s, 2);
+                if (use_rad_cache) {
+                    s.append(sp_rad_prefix[sp_idx][k]);
+                } else {
+                    append_spaces(s, 2);
+                    append_sci_upper(s, sp.rad[k], 16, 24);
+                    append_spaces(s, 2);
+                }
                 append_sci_upper(s, vc[k], 16, 24);
                 s.push_back('\n');
             }
@@ -6552,6 +7649,8 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
 
     const auto t_end = prof_now();
     if (do_profile) {
+        const double ms_csr = prof_ms(t_csr0, t_molpot0) + gpu_csr_extra_ms;
+        const double ms_molpot = std::max(0.0, prof_ms(t_molpot0, t_rs0) - gpu_csr_extra_ms);
         std::fprintf(stderr,
                      "[phagen_profile] N=%d M_env=%d C_proto=%d E=%d gpu=%d "
                      "mode=%d prec=%d molpot_g=%d/%d cont_g=%d/%d "
@@ -6564,7 +7663,7 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
                      g_last_phagen_stats.cont_gpu_units.load(std::memory_order_relaxed), kxe * n_centers,
                      prof_ms(t_start, t_atom0), prof_ms(t_atom0, t_grid0),
                      prof_ms(t_grid0, t_dedup0), prof_ms(t_dedup0, t_csr0),
-                     prof_ms(t_csr0, t_molpot0), prof_ms(t_molpot0, t_rs0),
+                     ms_csr, ms_molpot,
                      prof_ms(t_rs0, t_llmesh0), prof_ms(t_llmesh0, t_llmesh1),
                      ms_vxc, ms_vrel, ms_cont, ms_rad,
                      prof_ms(t_io0, t_plot0), prof_ms(t_plot0, t_f35_0), prof_ms(t_f35_0, t_end),

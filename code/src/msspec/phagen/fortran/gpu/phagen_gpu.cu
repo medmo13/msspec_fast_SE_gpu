@@ -19,6 +19,70 @@
 namespace {
 
 constexpr int kMolpotNbrTile = 256;
+constexpr int kMolpotChebM = 12;
+
+__constant__ double c_molpot_rhat_d[12] = {
+    9.97858923238603479e-01, 9.80785280403230431e-01, 9.46930129495105688e-01, 8.96872741532688256e-01,
+    8.31469612302545236e-01, 7.51839807478977495e-01, 6.59345815100068844e-01, 5.55570233019602400e-01,
+    4.42288690219001246e-01, 3.21439465303161642e-01, 1.95090322016128304e-01, 6.54031292301431727e-02
+};
+__constant__ float c_molpot_rhat_f[12] = {
+    9.978589232e-01f, 9.807852804e-01f, 9.469301295e-01f, 8.968727415e-01f,
+    8.314696123e-01f, 7.518398075e-01f, 6.593458151e-01f, 5.555702330e-01f,
+    4.422886902e-01f, 3.214394653e-01f, 1.950903220e-01f, 6.540312923e-02f
+};
+__constant__ double c_molpot_dct_d[144] = {
+    8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02, 8.33333333333333287e-02,
+    1.65240810228968388e-01, 1.53979922085214438e-01, 1.32225556715205861e-01, 1.01460238168120109e-01, 6.37805720608483062e-02, 2.17543653700086534e-02, -2.17543653700085979e-02, -6.37805720608482507e-02, -1.01460238168120109e-01, -1.32225556715205833e-01, -1.53979922085214438e-01, -1.65240810228968388e-01,
+    1.60987637714844700e-01, 1.17851130197757920e-01, 4.31365075170868223e-02, -4.31365075170867668e-02, -1.17851130197757906e-01, -1.60987637714844672e-01, -1.60987637714844700e-01, -1.17851130197757975e-01, -4.31365075170867668e-02, 4.31365075170867113e-02, 1.17851130197757892e-01, 1.60987637714844672e-01,
+    1.53979922085214438e-01, 6.37805720608483062e-02, -6.37805720608482507e-02, -1.53979922085214438e-01, -1.53979922085214493e-01, -6.37805720608483895e-02, 6.37805720608481952e-02, 1.53979922085214410e-01, 1.53979922085214493e-01, 6.37805720608484034e-02, -6.37805720608483062e-02, -1.53979922085214382e-01,
+    1.44337567297406433e-01, 1.02053899928946095e-17, -1.44337567297406405e-01, -1.44337567297406461e-01, -3.06161699786838240e-17, 1.44337567297406322e-01, 1.44337567297406433e-01, 1.99056686581160583e-16, -1.44337567297406461e-01, -1.44337567297406516e-01, -7.14377299502622684e-17, 1.44337567297406294e-01,
+    1.32225556715205861e-01, -6.37805720608482507e-02, -1.65240810228968416e-01, -2.17543653700087471e-02, 1.53979922085214410e-01, 1.01460238168120165e-01, -1.01460238168119846e-01, -1.53979922085214549e-01, 2.17543653700083550e-02, 1.65240810228968360e-01, 6.37805720608484450e-02, -1.32225556715205778e-01,
+    1.17851130197757920e-01, -1.17851130197757906e-01, -1.17851130197757975e-01, 1.17851130197757892e-01, 1.17851130197758058e-01, -1.17851130197757781e-01, -1.17851130197758072e-01, 1.17851130197757753e-01, 1.17851130197758086e-01, -1.17851130197757739e-01, -1.17851130197757892e-01, 1.17851130197757725e-01,
+    1.01460238168120109e-01, -1.53979922085214438e-01, -2.17543653700087471e-02, 1.65240810228968416e-01, -6.37805720608483062e-02, -1.32225556715205861e-01, 1.32225556715205805e-01, 6.37805720608484450e-02, -1.65240810228968360e-01, 2.17543653700083134e-02, 1.53979922085214577e-01, -1.01460238168119776e-01,
+    8.33333333333333426e-02, -1.66666666666666657e-01, 8.33333333333332177e-02, 8.33333333333334259e-02, -1.66666666666666657e-01, 8.33333333333329263e-02, 8.33333333333333148e-02, -1.66666666666666657e-01, 8.33333333333333981e-02, 8.33333333333336063e-02, -1.66666666666666657e-01, 8.33333333333328430e-02,
+    6.37805720608483062e-02, -1.53979922085214493e-01, 1.53979922085214410e-01, -6.37805720608483062e-02, -6.37805720608484172e-02, 1.53979922085214438e-01, -1.53979922085214382e-01, 6.37805720608477095e-02, 6.37805720608484727e-02, -1.53979922085214604e-01, 1.53979922085214466e-01, -6.37805720608476540e-02,
+    4.31365075170868223e-02, -1.17851130197757975e-01, 1.60987637714844728e-01, -1.60987637714844617e-01, 1.17851130197757753e-01, -4.31365075170866488e-02, -4.31365075170874260e-02, 1.17851130197758308e-01, -1.60987637714844839e-01, 1.60987637714844589e-01, -1.17851130197757684e-01, 4.31365075170865586e-02,
+    2.17543653700086534e-02, -6.37805720608483895e-02, 1.01460238168120165e-01, -1.32225556715205861e-01, 1.53979922085214438e-01, -1.65240810228968388e-01, 1.65240810228968360e-01, -1.53979922085214271e-01, 1.32225556715205750e-01, -1.01460238168120220e-01, 6.37805720608481813e-02, -2.17543653700082162e-02
+};
+__constant__ float c_molpot_dct_f[144] = {
+    8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f, 8.333333333e-02f,
+    1.652408102e-01f, 1.539799221e-01f, 1.322255567e-01f, 1.014602382e-01f, 6.378057206e-02f, 2.175436537e-02f, -2.175436537e-02f, -6.378057206e-02f, -1.014602382e-01f, -1.322255567e-01f, -1.539799221e-01f, -1.652408102e-01f,
+    1.609876377e-01f, 1.178511302e-01f, 4.313650752e-02f, -4.313650752e-02f, -1.178511302e-01f, -1.609876377e-01f, -1.609876377e-01f, -1.178511302e-01f, -4.313650752e-02f, 4.313650752e-02f, 1.178511302e-01f, 1.609876377e-01f,
+    1.539799221e-01f, 6.378057206e-02f, -6.378057206e-02f, -1.539799221e-01f, -1.539799221e-01f, -6.378057206e-02f, 6.378057206e-02f, 1.539799221e-01f, 1.539799221e-01f, 6.378057206e-02f, -6.378057206e-02f, -1.539799221e-01f,
+    1.443375673e-01f, 1.020538999e-17f, -1.443375673e-01f, -1.443375673e-01f, -3.061616998e-17f, 1.443375673e-01f, 1.443375673e-01f, 1.990566866e-16f, -1.443375673e-01f, -1.443375673e-01f, -7.143772995e-17f, 1.443375673e-01f,
+    1.322255567e-01f, -6.378057206e-02f, -1.652408102e-01f, -2.175436537e-02f, 1.539799221e-01f, 1.014602382e-01f, -1.014602382e-01f, -1.539799221e-01f, 2.175436537e-02f, 1.652408102e-01f, 6.378057206e-02f, -1.322255567e-01f,
+    1.178511302e-01f, -1.178511302e-01f, -1.178511302e-01f, 1.178511302e-01f, 1.178511302e-01f, -1.178511302e-01f, -1.178511302e-01f, 1.178511302e-01f, 1.178511302e-01f, -1.178511302e-01f, -1.178511302e-01f, 1.178511302e-01f,
+    1.014602382e-01f, -1.539799221e-01f, -2.175436537e-02f, 1.652408102e-01f, -6.378057206e-02f, -1.322255567e-01f, 1.322255567e-01f, 6.378057206e-02f, -1.652408102e-01f, 2.175436537e-02f, 1.539799221e-01f, -1.014602382e-01f,
+    8.333333333e-02f, -1.666666667e-01f, 8.333333333e-02f, 8.333333333e-02f, -1.666666667e-01f, 8.333333333e-02f, 8.333333333e-02f, -1.666666667e-01f, 8.333333333e-02f, 8.333333333e-02f, -1.666666667e-01f, 8.333333333e-02f,
+    6.378057206e-02f, -1.539799221e-01f, 1.539799221e-01f, -6.378057206e-02f, -6.378057206e-02f, 1.539799221e-01f, -1.539799221e-01f, 6.378057206e-02f, 6.378057206e-02f, -1.539799221e-01f, 1.539799221e-01f, -6.378057206e-02f,
+    4.313650752e-02f, -1.178511302e-01f, 1.609876377e-01f, -1.609876377e-01f, 1.178511302e-01f, -4.313650752e-02f, -4.313650752e-02f, 1.178511302e-01f, -1.609876377e-01f, 1.609876377e-01f, -1.178511302e-01f, 4.313650752e-02f,
+    2.175436537e-02f, -6.378057206e-02f, 1.014602382e-01f, -1.322255567e-01f, 1.539799221e-01f, -1.652408102e-01f, 1.652408102e-01f, -1.539799221e-01f, 1.322255567e-01f, -1.014602382e-01f, 6.378057206e-02f, -2.175436537e-02f
+};
+
+__device__ __forceinline__ double gpu_clenshaw12_d(double t, const double* c) {
+    const double two_t = 2.0 * t;
+    double b1 = 0.0, b2 = 0.0;
+    #pragma unroll
+    for (int k = 11; k >= 1; --k) {
+        const double b0 = c[k] + two_t * b1 - b2;
+        b2 = b1;
+        b1 = b0;
+    }
+    return c[0] + t * b1 - b2;
+}
+
+__device__ __forceinline__ float gpu_clenshaw12_f(float t, const float* c) {
+    const float two_t = 2.0f * t;
+    float b1 = 0.0f, b2 = 0.0f;
+    #pragma unroll
+    for (int k = 11; k >= 1; --k) {
+        const float b0 = c[k] + two_t * b1 - b2;
+        b2 = b1;
+        b1 = b0;
+    }
+    return c[0] + t * b1 - b2;
+}
 
 constexpr int kContWarpsPerBlock = 4;
 constexpr int kContThreads = kContWarpsPerBlock * 32;
@@ -285,6 +349,7 @@ struct SpMolpotMeta {
     double r439;
     double c_rv;
     double r_z1_cut;
+    double snlo_rv_439;
     double snlo_rv_440;
     double snlo_roq_440;
     float r1_f;
@@ -306,6 +371,18 @@ __device__ __forceinline__ int find_j_start_rad_d(const double* __restrict__ rad
     while (lo < hi) {
         const int mid = (lo + hi) >> 1;
         if (rad_a[mid] > r_tail) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+
+__device__ __forceinline__ int find_j_ge_rad_d(const double* __restrict__ rad_a, int imax, double x) {
+    if (x <= 0.0 || imax <= 1) return 1;
+    if (x > rad_a[imax - 1]) return imax;
+    int lo = 1, hi = imax;
+    while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        if (rad_a[mid] >= x) hi = mid;
         else lo = mid + 1;
     }
     return lo;
@@ -464,6 +541,8 @@ __device__ __forceinline__ void device_minterp_pair_hybrid(
 
 __global__ void kernel_molpot_fp64(
     int n_species,
+    int use_molpot_cheb,
+    int use_molpot_z3,
     const SpMolpotMeta* __restrict__ sp_meta,
     const double* __restrict__ sp_rad,
     const double* __restrict__ sp_rv,
@@ -501,15 +580,32 @@ __global__ void kernel_molpot_fp64(
     double* sh_rad_a = sh_roq_int + static_cast<size_t>(s_tile_cap) * 441;
     double* sh_nbr_dist = sh_rad_a + 441;
     double* sh_diff_slope = sh_nbr_dist + kMolpotNbrTile;
-    int* sh_nbr_sp = reinterpret_cast<int*>(sh_diff_slope + 442);
+    double* sh_diff_const = sh_diff_slope + 442;
+    double* sh_cheb_rv = sh_diff_const + 442;
+    double* sh_cheb_ro = sh_cheb_rv + kMolpotChebM;
+    double* sh_cheb_crv = sh_cheb_ro + kMolpotChebM;
+    double* sh_cheb_cro = sh_cheb_crv + kMolpotChebM;
+    int* sh_nbr_sp = reinterpret_cast<int*>(sh_cheb_cro + kMolpotChebM);
     int* sh_nbr_mult = sh_nbr_sp + kMolpotNbrTile;
     int* sh_nbr_jstart = sh_nbr_mult + kMolpotNbrTile;
+    int* sh_far_idx = sh_nbr_jstart + kMolpotNbrTile;
+    int* sh_far_cnt = sh_far_idx + kMolpotNbrTile;
+    int* sh_has_far = sh_far_cnt + 1;
 
     for (int e = tid; e < 441; e += bdim) {
         sh_rad_a[e] = __ldg(&sp_rad[static_cast<size_t>(sp_a) * 441 + e]);
     }
     for (int e = tid; e < 442; e += bdim) {
         sh_diff_slope[e] = 0.0;
+        sh_diff_const[e] = 0.0;
+    }
+    if (tid < kMolpotChebM) {
+        sh_cheb_rv[tid] = 0.0;
+        sh_cheb_ro[tid] = 0.0;
+    }
+    if (tid == 0) {
+        *sh_far_cnt = 0;
+        *sh_has_far = 0;
     }
     __syncthreads();
 
@@ -518,10 +614,18 @@ __global__ void kernel_molpot_fp64(
     const double r_j0 = (j0 < imax) ? sh_rad_a[j0] : 0.0;
     const double r_j1 = (j1 < imax) ? sh_rad_a[j1] : 0.0;
     const double r_max_a = sh_rad_a[imax - 1];
+    const bool cheb_active = (use_molpot_cheb != 0) && (imax >= 64);
     double acc_rv_0 = 0.0, acc_ro_0 = 0.0;
     double acc_rv_1 = 0.0, acc_ro_1 = 0.0;
     const bool active_0 = (j0 >= 1 && j0 < imax);
     const bool active_1 = (j1 >= 1 && j1 < imax);
+    const int warp_max_j0 = tid | 31;
+    const int warp_max_j1 = (tid + bdim) | 31;
+    const int cheb_lanes = bdim / kMolpotChebM;
+    const int cheb_threads = cheb_lanes * kMolpotChebM;
+    const int my_m = (tid < cheb_threads) ? (tid % kMolpotChebM) : 0;
+    const int my_lane = tid / kMolpotChebM;
+    double reg_cheb_rv = 0.0, reg_cheb_ro = 0.0;
 
     for (int s0 = 0; s0 < n_species; s0 += s_tile_cap) {
         const int s_cnt = min(s_tile_cap, n_species - s0);
@@ -550,7 +654,13 @@ __global__ void kernel_molpot_fp64(
                 int js = 1;
                 if (sp_b >= s0 && sp_b < s0 + s_cnt) {
                     const SpMolpotMeta m = sp_meta[sp_b];
-                    if (ap > m.r_z1_cut && ap + r_max_a <= m.r439) {
+                    const bool in_cheb_z1 = cheb_active && (ap >= 1.4 * r_max_a) && (ap + r_max_a <= m.r439) &&
+                                            ((use_molpot_z3 != 0) || (ap <= m.r_z1_cut));
+                    if (in_cheb_z1) {
+                        js = imax;
+                        const int fslot = atomicAdd(sh_far_cnt, 1);
+                        sh_far_idx[fslot] = tid;
+                    } else if (ap > m.r_z1_cut && ap + r_max_a <= m.r439) {
                         js = find_j_start_rad_d(sh_rad_a, imax, ap - m.r_z1_cut);
                         if (js > 1 && m.c_rv != 0.0) {
                             const double s = m.c_rv * static_cast<double>(mult) / ap;
@@ -562,6 +672,47 @@ __global__ void kernel_molpot_fp64(
                 sh_nbr_jstart[tid] = js;
             }
             __syncthreads();
+
+            const int n_far_tile = *sh_far_cnt;
+            if (n_far_tile > 0) {
+                if (use_molpot_z3 != 0) {
+                    if (tid < cheb_threads) {
+                        const double rm = r_max_a * c_molpot_rhat_d[my_m];
+                        for (int f = my_lane; f < n_far_tile; f += cheb_lanes) {
+                            const int t = sh_far_idx[f];
+                            const int sp_b = sh_nbr_sp[t];
+                            const int s_off = (sp_b - s0) * 441;
+                            const SpMolpotMeta m = sp_meta[sp_b];
+                            const double ap = sh_nbr_dist[t];
+                            double v1_rv, v1_ro, v2_rv, v2_ro;
+                            device_minterp_pair_f64(ap + rm, sh_rad + s_off, sh_rv_int + s_off, sh_roq_int + s_off, m.inv_r1, m.inv_40r1, true, v1_rv, v1_ro);
+                            device_minterp_pair_f64(fabs(ap - rm), sh_rad + s_off, sh_rv_int + s_off, sh_roq_int + s_off, m.inv_r1, m.inv_40r1, true, v2_rv, v2_ro);
+                            const double weight = (static_cast<double>(sh_nbr_mult[t]) / (2.0 * ap)) / rm;
+                            reg_cheb_rv += weight * (v1_rv - v2_rv);
+                            reg_cheb_ro += weight * (v1_ro - v2_ro);
+                        }
+                    }
+                } else {
+                    const int total_w = n_far_tile * kMolpotChebM;
+                    for (int w = tid; w < total_w; w += bdim) {
+                        const int f = w / kMolpotChebM;
+                        const int m_node = w - f * kMolpotChebM;
+                        const int t = sh_far_idx[f];
+                        const int sp_b = sh_nbr_sp[t];
+                        const int s_off = (sp_b - s0) * 441;
+                        const SpMolpotMeta m = sp_meta[sp_b];
+                        const double ap = sh_nbr_dist[t];
+                        const double rm = r_max_a * c_molpot_rhat_d[m_node];
+                        double v1_rv, v1_ro, v2_rv, v2_ro;
+                        device_minterp_pair_f64(ap + rm, sh_rad + s_off, sh_rv_int + s_off, sh_roq_int + s_off, m.inv_r1, m.inv_40r1, true, v1_rv, v1_ro);
+                        device_minterp_pair_f64(fabs(ap - rm), sh_rad + s_off, sh_rv_int + s_off, sh_roq_int + s_off, m.inv_r1, m.inv_40r1, true, v2_rv, v2_ro);
+                        const double weight = (static_cast<double>(sh_nbr_mult[t]) / (2.0 * ap)) / rm;
+                        atomicAdd(&sh_cheb_rv[m_node], weight * (v1_rv - v2_rv));
+                        atomicAdd(&sh_cheb_ro[m_node], weight * (v1_ro - v2_ro));
+                    }
+                }
+                if (tid == 0) *sh_has_far = 1;
+            }
 
             for (int t = 0; t < tile_len; ++t) {
                 const int sp_b = sh_nbr_sp[t];
@@ -575,14 +726,14 @@ __global__ void kernel_molpot_fp64(
                 const SpMolpotMeta m = sp_meta[sp_b];
                 const double ap = sh_nbr_dist[t];
                 const double pref = static_cast<double>(sh_nbr_mult[t]) / (2.0 * ap);
-                if (active_0 && j0 >= js) {
+                if (active_0 && warp_max_j0 >= js && j0 >= js) {
                     double v1_rv, v1_ro, v2_rv, v2_ro;
                     device_minterp_pair_f64(ap + r_j0, rad_b, rv_b, roq_b, m.inv_r1, m.inv_40r1, true, v1_rv, v1_ro);
                     device_minterp_pair_f64(fabs(ap - r_j0), rad_b, rv_b, roq_b, m.inv_r1, m.inv_40r1, true, v2_rv, v2_ro);
                     acc_rv_0 += pref * (v1_rv - v2_rv);
                     acc_ro_0 += pref * (v1_ro - v2_ro);
                 }
-                if (active_1 && j1 >= js) {
+                if (active_1 && warp_max_j1 >= js && j1 >= js) {
                     double v1_rv, v1_ro, v2_rv, v2_ro;
                     device_minterp_pair_f64(ap + r_j1, rad_b, rv_b, roq_b, m.inv_r1, m.inv_40r1, true, v1_rv, v1_ro);
                     device_minterp_pair_f64(fabs(ap - r_j1), rad_b, rv_b, roq_b, m.inv_r1, m.inv_40r1, true, v2_rv, v2_ro);
@@ -590,6 +741,7 @@ __global__ void kernel_molpot_fp64(
                     acc_ro_1 += pref * (v1_ro - v2_ro);
                 }
             }
+            if (tid == 0) *sh_far_cnt = 0;
             __syncthreads();
         }
 
@@ -607,13 +759,35 @@ __global__ void kernel_molpot_fp64(
                 int js = 1;
                 if (sp_b >= s0 && sp_b < s0 + s_cnt) {
                     const SpMolpotMeta m = sp_meta[sp_b];
-                    const double r_tail = m.r439 - ap;
-                    if (r_tail > 0.0) {
-                        js = find_j_start_rad_d(sh_rad_a, imax, r_tail);
-                        if (js > 1 && m.c_rv != 0.0) {
-                            const double s = m.c_rv * static_cast<double>(mult) / ap;
-                            atomicAdd(&sh_diff_slope[1], s);
-                            atomicAdd(&sh_diff_slope[js], -s);
+                    if (use_molpot_z3 != 0 && ap - r_max_a >= m.r_z1_cut && imax > 1) {
+                        js = imax;
+                        const double delta440 = m.snlo_rv_440 - m.snlo_rv_439;
+                        const double s_full = m.c_rv * static_cast<double>(mult) / ap;
+                        const double s_half = 0.5 * s_full;
+                        const double c_off = (static_cast<double>(mult) / (2.0 * ap)) * (delta440 + m.c_rv * (m.r439 - ap));
+                        if (ap <= m.r439) {
+                            const int j_cut = find_j_start_rad_d(sh_rad_a, imax, m.r439 - ap);
+                            if (s_full != 0.0) atomicAdd(&sh_diff_slope[1], s_full);
+                            if (j_cut < imax) {
+                                if (s_half != 0.0) atomicAdd(&sh_diff_slope[j_cut], -s_half);
+                                if (c_off != 0.0) atomicAdd(&sh_diff_const[j_cut], c_off);
+                            }
+                        } else {
+                            const int j_lo = find_j_ge_rad_d(sh_rad_a, imax, ap - m.r439);
+                            if (j_lo < imax) {
+                                if (s_half != 0.0) atomicAdd(&sh_diff_slope[j_lo], s_half);
+                                if (c_off != 0.0) atomicAdd(&sh_diff_const[j_lo], c_off);
+                            }
+                        }
+                    } else {
+                        const double r_tail = m.r439 - ap;
+                        if (r_tail > 0.0) {
+                            js = find_j_start_rad_d(sh_rad_a, imax, r_tail);
+                            if (js > 1 && m.c_rv != 0.0) {
+                                const double s = m.c_rv * static_cast<double>(mult) / ap;
+                                atomicAdd(&sh_diff_slope[1], s);
+                                atomicAdd(&sh_diff_slope[js], -s);
+                            }
                         }
                     }
                 }
@@ -649,11 +823,48 @@ __global__ void kernel_molpot_fp64(
         }
     }
 
+    if (use_molpot_z3 != 0 && *sh_has_far != 0) {
+        if (tid < cheb_threads) {
+            if (reg_cheb_rv != 0.0) atomicAdd(&sh_cheb_rv[my_m], reg_cheb_rv);
+            if (reg_cheb_ro != 0.0) atomicAdd(&sh_cheb_ro[my_m], reg_cheb_ro);
+        }
+        __syncthreads();
+    }
+
+    if (*sh_has_far != 0) {
+        if (tid < kMolpotChebM) {
+            double arv = 0.0, aro = 0.0;
+            #pragma unroll
+            for (int m = 0; m < kMolpotChebM; ++m) {
+                const double cm = c_molpot_dct_d[tid * kMolpotChebM + m];
+                arv += cm * sh_cheb_rv[m];
+                aro += cm * sh_cheb_ro[m];
+            }
+            sh_cheb_crv[tid] = arv;
+            sh_cheb_cro[tid] = aro;
+        }
+        __syncthreads();
+        const double inv_rmax2 = 1.0 / (r_max_a * r_max_a);
+        if (active_0) {
+            const double tj0 = 2.0 * (r_j0 * r_j0) * inv_rmax2 - 1.0;
+            acc_rv_0 += r_j0 * gpu_clenshaw12_d(tj0, sh_cheb_crv);
+            acc_ro_0 += r_j0 * gpu_clenshaw12_d(tj0, sh_cheb_cro);
+        }
+        if (active_1) {
+            const double tj1 = 2.0 * (r_j1 * r_j1) * inv_rmax2 - 1.0;
+            acc_rv_1 += r_j1 * gpu_clenshaw12_d(tj1, sh_cheb_crv);
+            acc_ro_1 += r_j1 * gpu_clenshaw12_d(tj1, sh_cheb_cro);
+        }
+    }
+
     if (tid == 0) {
         double cur = tail_slope;
+        double cur_c = 0.0;
         for (int j = 1; j < imax; ++j) {
             cur += sh_diff_slope[j];
             sh_diff_slope[j] = cur;
+            cur_c += sh_diff_const[j];
+            sh_diff_const[j] = cur_c;
         }
     }
     __syncthreads();
@@ -665,7 +876,7 @@ __global__ void kernel_molpot_fp64(
             out_zpalph[out_base] = (imax > 0) ? __ldg(&sp_rv[sp_base]) : 0.0;
             out_rototl[out_base] = (imax > 0) ? __ldg(&sp_ro[sp_base]) : 0.0;
         } else if (j0 < imax) {
-            out_zpalph[out_base + j0] = acc_rv_0 + sh_diff_slope[j0] * r_j0 + __ldg(&sp_rv[sp_base + j0]);
+            out_zpalph[out_base + j0] = acc_rv_0 + sh_diff_slope[j0] * r_j0 + sh_diff_const[j0] + __ldg(&sp_rv[sp_base + j0]);
             out_rototl[out_base + j0] = acc_ro_0 * r_j0 + __ldg(&sp_ro[sp_base + j0]);
         } else {
             out_zpalph[out_base + j0] = 0.0;
@@ -674,7 +885,7 @@ __global__ void kernel_molpot_fp64(
     }
     if (j1 < 441) {
         if (j1 < imax) {
-            out_zpalph[out_base + j1] = acc_rv_1 + sh_diff_slope[j1] * r_j1 + __ldg(&sp_rv[sp_base + j1]);
+            out_zpalph[out_base + j1] = acc_rv_1 + sh_diff_slope[j1] * r_j1 + sh_diff_const[j1] + __ldg(&sp_rv[sp_base + j1]);
             out_rototl[out_base + j1] = acc_ro_1 * r_j1 + __ldg(&sp_ro[sp_base + j1]);
         } else {
             out_zpalph[out_base + j1] = 0.0;
@@ -685,6 +896,8 @@ __global__ void kernel_molpot_fp64(
 
 __global__ void kernel_molpot_hybrid(
     int n_species,
+    int use_molpot_cheb,
+    int use_molpot_z3,
     const SpMolpotMeta* __restrict__ sp_meta,
     const double* __restrict__ sp_rad,
     const double* __restrict__ sp_xref,
@@ -740,7 +953,12 @@ __global__ void kernel_molpot_hybrid(
     double* sh_nbr_dist = sh_rad_a + 441;
     double* sh_nbr_pref = sh_nbr_dist + kMolpotNbrTile;
     double* sh_diff_slope = sh_nbr_pref + kMolpotNbrTile;
-    float* sh_rv_a1_f = reinterpret_cast<float*>(sh_diff_slope + 442);
+    double* sh_diff_const = sh_diff_slope + 442;
+    double* sh_cheb_rv = sh_diff_const + 442;
+    double* sh_cheb_ro = sh_cheb_rv + kMolpotChebM;
+    double* sh_cheb_crv = sh_cheb_ro + kMolpotChebM;
+    double* sh_cheb_cro = sh_cheb_crv + kMolpotChebM;
+    float* sh_rv_a1_f = reinterpret_cast<float*>(sh_cheb_cro + kMolpotChebM);
     float* sh_rv_a2_f = sh_rv_a1_f + static_cast<size_t>(s_tile_cap) * 441;
     float* sh_rv_a3_f = sh_rv_a2_f + static_cast<size_t>(s_tile_cap) * 441;
     float* sh_roq_a1_f = sh_rv_a3_f + static_cast<size_t>(s_tile_cap) * 441;
@@ -748,12 +966,24 @@ __global__ void kernel_molpot_hybrid(
     float* sh_roq_a3_f = sh_roq_a2_f + static_cast<size_t>(s_tile_cap) * 441;
     int* sh_nbr_sp = reinterpret_cast<int*>(sh_roq_a3_f + static_cast<size_t>(s_tile_cap) * 441);
     int* sh_nbr_jstart = sh_nbr_sp + kMolpotNbrTile;
+    int* sh_far_idx = sh_nbr_jstart + kMolpotNbrTile;
+    int* sh_far_cnt = sh_far_idx + kMolpotNbrTile;
+    int* sh_has_far = sh_far_cnt + 1;
 
     for (int e = tid; e < 441; e += bdim) {
         sh_rad_a[e] = __ldg(&sp_rad[static_cast<size_t>(sp_a) * 441 + e]);
     }
     for (int e = tid; e < 442; e += bdim) {
         sh_diff_slope[e] = 0.0;
+        sh_diff_const[e] = 0.0;
+    }
+    if (tid < kMolpotChebM) {
+        sh_cheb_rv[tid] = 0.0;
+        sh_cheb_ro[tid] = 0.0;
+    }
+    if (tid == 0) {
+        *sh_far_cnt = 0;
+        *sh_has_far = 0;
     }
     __syncthreads();
 
@@ -762,12 +992,18 @@ __global__ void kernel_molpot_hybrid(
     const double r_j0 = (j0 < imax) ? sh_rad_a[j0] : 0.0;
     const double r_j1 = (j1 < imax) ? sh_rad_a[j1] : 0.0;
     const double r_max_a = sh_rad_a[imax - 1];
+    const bool cheb_active = (use_molpot_cheb != 0) && (imax >= 64);
     double acc_rv_0 = 0.0, acc_ro_0 = 0.0;
     double acc_rv_1 = 0.0, acc_ro_1 = 0.0;
     const bool active_0 = (j0 >= 1 && j0 < imax);
     const bool active_1 = (j1 >= 1 && j1 < imax);
     const int warp_max_j0 = tid | 31;
     const int warp_max_j1 = (tid + bdim) | 31;
+    const int cheb_lanes = bdim / kMolpotChebM;
+    const int cheb_threads = cheb_lanes * kMolpotChebM;
+    const int my_m = (tid < cheb_threads) ? (tid % kMolpotChebM) : 0;
+    const int my_lane = tid / kMolpotChebM;
+    double reg_cheb_rv = 0.0, reg_cheb_ro = 0.0;
 
     for (int s0 = 0; s0 < n_species; s0 += s_tile_cap) {
         const int s_cnt = min(s_tile_cap, n_species - s0);
@@ -803,7 +1039,13 @@ __global__ void kernel_molpot_hybrid(
                 int js = 1;
                 if (sp_b >= s0 && sp_b < s0 + s_cnt) {
                     const SpMolpotMeta m = sp_meta[sp_b];
-                    if (ap > m.r_z1_cut && ap + r_max_a <= m.r439) {
+                    const bool in_cheb_z1 = cheb_active && (ap >= 1.4 * r_max_a) && (ap + r_max_a <= m.r439) &&
+                                            ((use_molpot_z3 != 0) || (ap <= m.r_z1_cut));
+                    if (in_cheb_z1) {
+                        js = imax;
+                        const int fslot = atomicAdd(sh_far_cnt, 1);
+                        sh_far_idx[fslot] = tid;
+                    } else if (ap > m.r_z1_cut && ap + r_max_a <= m.r439) {
                         js = find_j_start_rad_d(sh_rad_a, imax, ap - m.r_z1_cut);
                         if (js > 1 && m.c_rv != 0.0) {
                             const double s = m.c_rv * static_cast<double>(mult) / ap;
@@ -815,6 +1057,63 @@ __global__ void kernel_molpot_hybrid(
                 sh_nbr_jstart[tid] = js;
             }
             __syncthreads();
+
+            const int n_far_tile = *sh_far_cnt;
+            if (n_far_tile > 0) {
+                if (use_molpot_z3 != 0) {
+                    if (tid < cheb_threads) {
+                        const double rm = r_max_a * c_molpot_rhat_d[my_m];
+                        for (int f = my_lane; f < n_far_tile; f += cheb_lanes) {
+                            const int t = sh_far_idx[f];
+                            const int sp_b = sh_nbr_sp[t];
+                            const int s_off = (sp_b - s0) * 441;
+                            const SpMolpotMeta m = sp_meta[sp_b];
+                            const double ap = sh_nbr_dist[t];
+                            double v1_rv, v1_ro, v2_rv, v2_ro;
+                            device_minterp_pair_hybrid(
+                                ap + rm, sh_rad + s_off, sh_xref + s_off, sh_rv_a0 + s_off, sh_roq_a0 + s_off,
+                                sh_rv_a1_f + s_off, sh_rv_a2_f + s_off, sh_rv_a3_f + s_off,
+                                sh_roq_a1_f + s_off, sh_roq_a2_f + s_off, sh_roq_a3_f + s_off,
+                                m, true, v1_rv, v1_ro);
+                            device_minterp_pair_hybrid(
+                                ap - rm, sh_rad + s_off, sh_xref + s_off, sh_rv_a0 + s_off, sh_roq_a0 + s_off,
+                                sh_rv_a1_f + s_off, sh_rv_a2_f + s_off, sh_rv_a3_f + s_off,
+                                sh_roq_a1_f + s_off, sh_roq_a2_f + s_off, sh_roq_a3_f + s_off,
+                                m, true, v2_rv, v2_ro);
+                            const double weight = sh_nbr_pref[t] / rm;
+                            reg_cheb_rv += weight * (v1_rv - v2_rv);
+                            reg_cheb_ro += weight * (v1_ro - v2_ro);
+                        }
+                    }
+                } else {
+                    const int total_w = n_far_tile * kMolpotChebM;
+                    for (int w = tid; w < total_w; w += bdim) {
+                        const int f = w / kMolpotChebM;
+                        const int m_node = w - f * kMolpotChebM;
+                        const int t = sh_far_idx[f];
+                        const int sp_b = sh_nbr_sp[t];
+                        const int s_off = (sp_b - s0) * 441;
+                        const SpMolpotMeta m = sp_meta[sp_b];
+                        const double ap = sh_nbr_dist[t];
+                        const double rm = r_max_a * c_molpot_rhat_d[m_node];
+                        double v1_rv, v1_ro, v2_rv, v2_ro;
+                        device_minterp_pair_hybrid(
+                            ap + rm, sh_rad + s_off, sh_xref + s_off, sh_rv_a0 + s_off, sh_roq_a0 + s_off,
+                            sh_rv_a1_f + s_off, sh_rv_a2_f + s_off, sh_rv_a3_f + s_off,
+                            sh_roq_a1_f + s_off, sh_roq_a2_f + s_off, sh_roq_a3_f + s_off,
+                            m, true, v1_rv, v1_ro);
+                        device_minterp_pair_hybrid(
+                            ap - rm, sh_rad + s_off, sh_xref + s_off, sh_rv_a0 + s_off, sh_roq_a0 + s_off,
+                            sh_rv_a1_f + s_off, sh_rv_a2_f + s_off, sh_rv_a3_f + s_off,
+                            sh_roq_a1_f + s_off, sh_roq_a2_f + s_off, sh_roq_a3_f + s_off,
+                            m, true, v2_rv, v2_ro);
+                        const double weight = sh_nbr_pref[t] / rm;
+                        atomicAdd(&sh_cheb_rv[m_node], weight * (v1_rv - v2_rv));
+                        atomicAdd(&sh_cheb_ro[m_node], weight * (v1_ro - v2_ro));
+                    }
+                }
+                if (tid == 0) *sh_has_far = 1;
+            }
 
             for (int t = 0; t < tile_len; ++t) {
                 const int sp_b = sh_nbr_sp[t];
@@ -856,6 +1155,7 @@ __global__ void kernel_molpot_hybrid(
                     acc_ro_1 += pref * (v1_ro - v2_ro);
                 }
             }
+            if (tid == 0) *sh_far_cnt = 0;
             __syncthreads();
         }
 
@@ -873,13 +1173,35 @@ __global__ void kernel_molpot_hybrid(
                 int js = 1;
                 if (sp_b >= s0 && sp_b < s0 + s_cnt) {
                     const SpMolpotMeta m = sp_meta[sp_b];
-                    const double r_tail = m.r439 - ap;
-                    if (r_tail > 0.0) {
-                        js = find_j_start_rad_d(sh_rad_a, imax, r_tail);
-                        if (js > 1 && m.c_rv != 0.0) {
-                            const double s = m.c_rv * static_cast<double>(mult) / ap;
-                            atomicAdd(&sh_diff_slope[1], s);
-                            atomicAdd(&sh_diff_slope[js], -s);
+                    if (use_molpot_z3 != 0 && ap - r_max_a >= m.r_z1_cut && imax > 1) {
+                        js = imax;
+                        const double delta440 = m.snlo_rv_440 - m.snlo_rv_439;
+                        const double s_full = m.c_rv * static_cast<double>(mult) / ap;
+                        const double s_half = 0.5 * s_full;
+                        const double c_off = (static_cast<double>(mult) / (2.0 * ap)) * (delta440 + m.c_rv * (m.r439 - ap));
+                        if (ap <= m.r439) {
+                            const int j_cut = find_j_start_rad_d(sh_rad_a, imax, m.r439 - ap);
+                            if (s_full != 0.0) atomicAdd(&sh_diff_slope[1], s_full);
+                            if (j_cut < imax) {
+                                if (s_half != 0.0) atomicAdd(&sh_diff_slope[j_cut], -s_half);
+                                if (c_off != 0.0) atomicAdd(&sh_diff_const[j_cut], c_off);
+                            }
+                        } else {
+                            const int j_lo = find_j_ge_rad_d(sh_rad_a, imax, ap - m.r439);
+                            if (j_lo < imax) {
+                                if (s_half != 0.0) atomicAdd(&sh_diff_slope[j_lo], s_half);
+                                if (c_off != 0.0) atomicAdd(&sh_diff_const[j_lo], c_off);
+                            }
+                        }
+                    } else {
+                        const double r_tail = m.r439 - ap;
+                        if (r_tail > 0.0) {
+                            js = find_j_start_rad_d(sh_rad_a, imax, r_tail);
+                            if (js > 1 && m.c_rv != 0.0) {
+                                const double s = m.c_rv * static_cast<double>(mult) / ap;
+                                atomicAdd(&sh_diff_slope[1], s);
+                                atomicAdd(&sh_diff_slope[js], -s);
+                            }
                         }
                     }
                 }
@@ -929,11 +1251,48 @@ __global__ void kernel_molpot_hybrid(
         }
     }
 
+    if (use_molpot_z3 != 0 && *sh_has_far != 0) {
+        if (tid < cheb_threads) {
+            if (reg_cheb_rv != 0.0) atomicAdd(&sh_cheb_rv[my_m], reg_cheb_rv);
+            if (reg_cheb_ro != 0.0) atomicAdd(&sh_cheb_ro[my_m], reg_cheb_ro);
+        }
+        __syncthreads();
+    }
+
+    if (*sh_has_far != 0) {
+        if (tid < kMolpotChebM) {
+            double arv = 0.0, aro = 0.0;
+            #pragma unroll
+            for (int m = 0; m < kMolpotChebM; ++m) {
+                const double cm = c_molpot_dct_d[tid * kMolpotChebM + m];
+                arv += cm * sh_cheb_rv[m];
+                aro += cm * sh_cheb_ro[m];
+            }
+            sh_cheb_crv[tid] = arv;
+            sh_cheb_cro[tid] = aro;
+        }
+        __syncthreads();
+        const double inv_rmax2 = 1.0 / (r_max_a * r_max_a);
+        if (active_0) {
+            const double tj0 = 2.0 * (r_j0 * r_j0) * inv_rmax2 - 1.0;
+            acc_rv_0 += r_j0 * gpu_clenshaw12_d(tj0, sh_cheb_crv);
+            acc_ro_0 += r_j0 * gpu_clenshaw12_d(tj0, sh_cheb_cro);
+        }
+        if (active_1) {
+            const double tj1 = 2.0 * (r_j1 * r_j1) * inv_rmax2 - 1.0;
+            acc_rv_1 += r_j1 * gpu_clenshaw12_d(tj1, sh_cheb_crv);
+            acc_ro_1 += r_j1 * gpu_clenshaw12_d(tj1, sh_cheb_cro);
+        }
+    }
+
     if (tid == 0) {
         double cur = (split_id == 0) ? tail_slope : 0.0;
+        double cur_c = 0.0;
         for (int j = 1; j < imax; ++j) {
             cur += sh_diff_slope[j];
             sh_diff_slope[j] = cur;
+            cur_c += sh_diff_const[j];
+            sh_diff_const[j] = cur_c;
         }
     }
     __syncthreads();
@@ -946,7 +1305,7 @@ __global__ void kernel_molpot_hybrid(
                 out_zpalph[out_base] = (imax > 0) ? __ldg(&sp_rv[sp_base]) : 0.0;
                 out_rototl[out_base] = (imax > 0) ? __ldg(&sp_ro[sp_base]) : 0.0;
             } else if (j0 < imax) {
-                out_zpalph[out_base + j0] = acc_rv_0 + sh_diff_slope[j0] * r_j0 + __ldg(&sp_rv[sp_base + j0]);
+                out_zpalph[out_base + j0] = acc_rv_0 + sh_diff_slope[j0] * r_j0 + sh_diff_const[j0] + __ldg(&sp_rv[sp_base + j0]);
                 out_rototl[out_base + j0] = acc_ro_0 * r_j0 + __ldg(&sp_ro[sp_base + j0]);
             } else {
                 out_zpalph[out_base + j0] = 0.0;
@@ -955,7 +1314,7 @@ __global__ void kernel_molpot_hybrid(
         }
         if (j1 < 441) {
             if (j1 < imax) {
-                out_zpalph[out_base + j1] = acc_rv_1 + sh_diff_slope[j1] * r_j1 + __ldg(&sp_rv[sp_base + j1]);
+                out_zpalph[out_base + j1] = acc_rv_1 + sh_diff_slope[j1] * r_j1 + sh_diff_const[j1] + __ldg(&sp_rv[sp_base + j1]);
                 out_rototl[out_base + j1] = acc_ro_1 * r_j1 + __ldg(&sp_ro[sp_base + j1]);
             } else {
                 out_zpalph[out_base + j1] = 0.0;
@@ -964,13 +1323,13 @@ __global__ void kernel_molpot_hybrid(
         }
     } else {
         if (j0 >= 1 && j0 < imax) {
-            const double dz = acc_rv_0 + sh_diff_slope[j0] * r_j0;
+            const double dz = acc_rv_0 + sh_diff_slope[j0] * r_j0 + sh_diff_const[j0];
             const double dr = acc_ro_0 * r_j0;
             if (dz != 0.0) atomicAdd(&out_zpalph[out_base + j0], dz);
             if (dr != 0.0) atomicAdd(&out_rototl[out_base + j0], dr);
         }
         if (j1 >= 1 && j1 < imax) {
-            const double dz = acc_rv_1 + sh_diff_slope[j1] * r_j1;
+            const double dz = acc_rv_1 + sh_diff_slope[j1] * r_j1 + sh_diff_const[j1];
             const double dr = acc_ro_1 * r_j1;
             if (dz != 0.0) atomicAdd(&out_zpalph[out_base + j1], dz);
             if (dr != 0.0) atomicAdd(&out_rototl[out_base + j1], dr);
@@ -1008,6 +1367,18 @@ __device__ __forceinline__ int find_j_start_rad_f(const float* __restrict__ rad_
     while (lo < hi) {
         const int mid = (lo + hi) >> 1;
         if (rad_a[mid] > r_tail) hi = mid;
+        else lo = mid + 1;
+    }
+    return lo;
+}
+
+__device__ __forceinline__ int find_j_ge_rad_f(const float* __restrict__ rad_a, int imax, float x) {
+    if (x <= 0.0f || imax <= 1) return 1;
+    if (x > rad_a[imax - 1]) return imax;
+    int lo = 1, hi = imax;
+    while (lo < hi) {
+        const int mid = (lo + hi) >> 1;
+        if (rad_a[mid] >= x) hi = mid;
         else lo = mid + 1;
     }
     return lo;
@@ -1158,6 +1529,8 @@ __device__ __forceinline__ void device_minterp_diff_fp32(
 
 __global__ void kernel_molpot_fp32(
     int n_species,
+    int use_molpot_cheb,
+    int use_molpot_z3,
     const SpMolpotMeta* __restrict__ sp_meta,
     const float* __restrict__ sp_rad_f,
     const float* __restrict__ sp_xref_f,
@@ -1205,7 +1578,11 @@ __global__ void kernel_molpot_fp32(
 
     const int s_tile_cap = (n_species == 1) ? 1 : 2;
     extern __shared__ char smem_raw[];
-    float* sh_rad_f = reinterpret_cast<float*>(smem_raw);
+    double* sh_cheb_rv_d = reinterpret_cast<double*>(smem_raw);
+    double* sh_cheb_ro_d = sh_cheb_rv_d + kMolpotChebM;
+    double* sh_cheb_crv_d = sh_cheb_ro_d + kMolpotChebM;
+    double* sh_cheb_cro_d = sh_cheb_crv_d + kMolpotChebM;
+    float* sh_rad_f = reinterpret_cast<float*>(sh_cheb_cro_d + kMolpotChebM);
     float* sh_xref_f = sh_rad_f + static_cast<size_t>(s_tile_cap) * 441;
     float* sh_rv_a0_f = sh_xref_f + static_cast<size_t>(s_tile_cap) * 441;
     float* sh_rv_a1_f = sh_rv_a0_f + static_cast<size_t>(s_tile_cap) * 441;
@@ -1219,14 +1596,27 @@ __global__ void kernel_molpot_fp32(
     float* sh_nbr_dist_f = sh_rad_a_f + 441;
     float* sh_nbr_pref_f = sh_nbr_dist_f + kMolpotNbrTile;
     float* sh_diff_slope_f = sh_nbr_pref_f + kMolpotNbrTile;
-    int* sh_nbr_sp = reinterpret_cast<int*>(sh_diff_slope_f + 442);
+    float* sh_diff_const_f = sh_diff_slope_f + 442;
+    int* sh_nbr_sp = reinterpret_cast<int*>(sh_diff_const_f + 442);
     int* sh_nbr_jstart = sh_nbr_sp + kMolpotNbrTile;
+    int* sh_far_idx = sh_nbr_jstart + kMolpotNbrTile;
+    int* sh_far_cnt = sh_far_idx + kMolpotNbrTile;
+    int* sh_has_far = sh_far_cnt + 1;
 
     for (int e = tid; e < 441; e += bdim) {
         sh_rad_a_f[e] = __ldg(&sp_rad_f[static_cast<size_t>(sp_a) * 441 + e]);
     }
     for (int e = tid; e < 442; e += bdim) {
         sh_diff_slope_f[e] = 0.0f;
+        sh_diff_const_f[e] = 0.0f;
+    }
+    if (tid < kMolpotChebM) {
+        sh_cheb_rv_d[tid] = 0.0;
+        sh_cheb_ro_d[tid] = 0.0;
+    }
+    if (tid == 0) {
+        *sh_far_cnt = 0;
+        *sh_has_far = 0;
     }
     __syncthreads();
 
@@ -1235,12 +1625,18 @@ __global__ void kernel_molpot_fp32(
     const float r_j0 = (j0 < imax) ? sh_rad_a_f[j0] : 0.0f;
     const float r_j1 = (j1 < imax) ? sh_rad_a_f[j1] : 0.0f;
     const float r_max_a_f = sh_rad_a_f[imax - 1];
+    const bool cheb_active = (use_molpot_cheb != 0) && (imax >= 64);
     float acc_rv_0 = 0.0f, acc_ro_0 = 0.0f;
     float acc_rv_1 = 0.0f, acc_ro_1 = 0.0f;
     const bool active_0 = (j0 >= 1 && j0 < imax);
     const bool active_1 = (j1 >= 1 && j1 < imax);
     const int warp_max_j0 = tid | 31;
     const int warp_max_j1 = (tid + bdim) | 31;
+    const int cheb_lanes = bdim / kMolpotChebM;
+    const int cheb_threads = cheb_lanes * kMolpotChebM;
+    const int my_m = (tid < cheb_threads) ? (tid % kMolpotChebM) : 0;
+    const int my_lane = tid / kMolpotChebM;
+    double reg_cheb_rv = 0.0, reg_cheb_ro = 0.0;
 
     for (int s0 = 0; s0 < n_species; s0 += s_tile_cap) {
         const int s_cnt = min(s_tile_cap, n_species - s0);
@@ -1276,7 +1672,13 @@ __global__ void kernel_molpot_fp32(
                 int js = 1;
                 if (sp_b >= s0 && sp_b < s0 + s_cnt) {
                     const SpMolpotMeta m = sp_meta[sp_b];
-                    if (ap_f > m.r_z1_cut_f && ap_f + r_max_a_f <= m.r439_f) {
+                    const bool in_cheb_z1 = cheb_active && (ap_f >= 1.4f * r_max_a_f) && (ap_f + r_max_a_f <= m.r439_f) &&
+                                            ((use_molpot_z3 != 0) || (ap_f <= m.r_z1_cut_f));
+                    if (in_cheb_z1) {
+                        js = imax;
+                        const int fslot = atomicAdd(sh_far_cnt, 1);
+                        sh_far_idx[fslot] = tid;
+                    } else if (ap_f > m.r_z1_cut_f && ap_f + r_max_a_f <= m.r439_f) {
                         js = find_j_start_rad_f(sh_rad_a_f, imax, ap_f - m.r_z1_cut_f);
                         if (js > 1 && m.c_rv_f != 0.0f) {
                             const float s = m.c_rv_f * static_cast<float>(mult) / ap_f;
@@ -1288,6 +1690,53 @@ __global__ void kernel_molpot_fp32(
                 sh_nbr_jstart[tid] = js;
             }
             __syncthreads();
+
+            const int n_far_tile = *sh_far_cnt;
+            if (n_far_tile > 0) {
+                if (use_molpot_z3 != 0) {
+                    if (tid < cheb_threads) {
+                        const float rm = r_max_a_f * c_molpot_rhat_f[my_m];
+                        for (int f = my_lane; f < n_far_tile; f += cheb_lanes) {
+                            const int t = sh_far_idx[f];
+                            const int sp_b = sh_nbr_sp[t];
+                            const int s_off = (sp_b - s0) * 441;
+                            const SpMolpotMeta m = sp_meta[sp_b];
+                            const float ap = sh_nbr_dist_f[t];
+                            float d_rv, d_ro;
+                            device_minterp_diff_fp32(
+                                ap, rm, sh_rad_f + s_off, sh_xref_f + s_off,
+                                sh_rv_a0_f + s_off, sh_rv_a1_f + s_off, sh_rv_a2_f + s_off, sh_rv_a3_f + s_off,
+                                sh_roq_a0_f + s_off, sh_roq_a1_f + s_off, sh_roq_a2_f + s_off, sh_roq_a3_f + s_off,
+                                m, true, d_rv, d_ro);
+                            const double weight_d = static_cast<double>(sh_nbr_pref_f[t]) / static_cast<double>(rm);
+                            reg_cheb_rv += weight_d * static_cast<double>(d_rv);
+                            reg_cheb_ro += weight_d * static_cast<double>(d_ro);
+                        }
+                    }
+                } else {
+                    const int total_w = n_far_tile * kMolpotChebM;
+                    for (int w = tid; w < total_w; w += bdim) {
+                        const int f = w / kMolpotChebM;
+                        const int m_node = w - f * kMolpotChebM;
+                        const int t = sh_far_idx[f];
+                        const int sp_b = sh_nbr_sp[t];
+                        const int s_off = (sp_b - s0) * 441;
+                        const SpMolpotMeta m = sp_meta[sp_b];
+                        const float ap = sh_nbr_dist_f[t];
+                        const float rm = r_max_a_f * c_molpot_rhat_f[m_node];
+                        float d_rv, d_ro;
+                        device_minterp_diff_fp32(
+                            ap, rm, sh_rad_f + s_off, sh_xref_f + s_off,
+                            sh_rv_a0_f + s_off, sh_rv_a1_f + s_off, sh_rv_a2_f + s_off, sh_rv_a3_f + s_off,
+                            sh_roq_a0_f + s_off, sh_roq_a1_f + s_off, sh_roq_a2_f + s_off, sh_roq_a3_f + s_off,
+                            m, true, d_rv, d_ro);
+                        const double weight_d = static_cast<double>(sh_nbr_pref_f[t]) / static_cast<double>(rm);
+                        atomicAdd(&sh_cheb_rv_d[m_node], weight_d * static_cast<double>(d_rv));
+                        atomicAdd(&sh_cheb_ro_d[m_node], weight_d * static_cast<double>(d_ro));
+                    }
+                }
+                if (tid == 0) *sh_has_far = 1;
+            }
 
             for (int t = 0; t < tile_len; ++t) {
                 const int sp_b = sh_nbr_sp[t];
@@ -1319,6 +1768,7 @@ __global__ void kernel_molpot_fp32(
                     acc_ro_1 = fmaf(pref, d_ro, acc_ro_1);
                 }
             }
+            if (tid == 0) *sh_far_cnt = 0;
             __syncthreads();
         }
 
@@ -1336,13 +1786,35 @@ __global__ void kernel_molpot_fp32(
                 int js = 1;
                 if (sp_b >= s0 && sp_b < s0 + s_cnt) {
                     const SpMolpotMeta m = sp_meta[sp_b];
-                    const float r_tail = m.r439_f - ap_f;
-                    if (r_tail > 0.0f) {
-                        js = find_j_start_rad_f(sh_rad_a_f, imax, r_tail);
-                        if (js > 1 && m.c_rv_f != 0.0f) {
-                            const float s = m.c_rv_f * static_cast<float>(mult) / ap_f;
-                            atomicAdd(&sh_diff_slope_f[1], s);
-                            atomicAdd(&sh_diff_slope_f[js], -s);
+                    if (use_molpot_z3 != 0 && ap_f - r_max_a_f >= m.r_z1_cut_f && imax > 1) {
+                        js = imax;
+                        const float delta440 = m.snlo_rv_440_f - m.snlo_rv_439_f;
+                        const float s_full = m.c_rv_f * static_cast<float>(mult) / ap_f;
+                        const float s_half = 0.5f * s_full;
+                        const float c_off = (static_cast<float>(mult) / (2.0f * ap_f)) * (delta440 + m.c_rv_f * (m.r439_f - ap_f));
+                        if (ap_f <= m.r439_f) {
+                            const int j_cut = find_j_start_rad_f(sh_rad_a_f, imax, m.r439_f - ap_f);
+                            if (s_full != 0.0f) atomicAdd(&sh_diff_slope_f[1], s_full);
+                            if (j_cut < imax) {
+                                if (s_half != 0.0f) atomicAdd(&sh_diff_slope_f[j_cut], -s_half);
+                                if (c_off != 0.0f) atomicAdd(&sh_diff_const_f[j_cut], c_off);
+                            }
+                        } else {
+                            const int j_lo = find_j_ge_rad_f(sh_rad_a_f, imax, ap_f - m.r439_f);
+                            if (j_lo < imax) {
+                                if (s_half != 0.0f) atomicAdd(&sh_diff_slope_f[j_lo], s_half);
+                                if (c_off != 0.0f) atomicAdd(&sh_diff_const_f[j_lo], c_off);
+                            }
+                        }
+                    } else {
+                        const float r_tail = m.r439_f - ap_f;
+                        if (r_tail > 0.0f) {
+                            js = find_j_start_rad_f(sh_rad_a_f, imax, r_tail);
+                            if (js > 1 && m.c_rv_f != 0.0f) {
+                                const float s = m.c_rv_f * static_cast<float>(mult) / ap_f;
+                                atomicAdd(&sh_diff_slope_f[1], s);
+                                atomicAdd(&sh_diff_slope_f[js], -s);
+                            }
                         }
                     }
                 }
@@ -1382,11 +1854,51 @@ __global__ void kernel_molpot_fp32(
         }
     }
 
+    if (use_molpot_z3 != 0 && *sh_has_far != 0) {
+        if (tid < cheb_threads) {
+            if (reg_cheb_rv != 0.0) atomicAdd(&sh_cheb_rv_d[my_m], reg_cheb_rv);
+            if (reg_cheb_ro != 0.0) atomicAdd(&sh_cheb_ro_d[my_m], reg_cheb_ro);
+        }
+        __syncthreads();
+    }
+
+    if (*sh_has_far != 0) {
+        if (tid < kMolpotChebM) {
+            double arv = 0.0, aro = 0.0;
+            #pragma unroll
+            for (int m = 0; m < kMolpotChebM; ++m) {
+                const double cm = c_molpot_dct_d[tid * kMolpotChebM + m];
+                arv += cm * sh_cheb_rv_d[m];
+                aro += cm * sh_cheb_ro_d[m];
+            }
+            sh_cheb_crv_d[tid] = arv;
+            sh_cheb_cro_d[tid] = aro;
+        }
+        __syncthreads();
+        const double r_max_a_d = static_cast<double>(r_max_a_f);
+        const double inv_rmax2 = 1.0 / (r_max_a_d * r_max_a_d);
+        if (active_0) {
+            const double r0_d = static_cast<double>(r_j0);
+            const double tj0 = 2.0 * (r0_d * r0_d) * inv_rmax2 - 1.0;
+            acc_rv_0 += static_cast<float>(r0_d * gpu_clenshaw12_d(tj0, sh_cheb_crv_d));
+            acc_ro_0 += static_cast<float>(r0_d * gpu_clenshaw12_d(tj0, sh_cheb_cro_d));
+        }
+        if (active_1) {
+            const double r1_d = static_cast<double>(r_j1);
+            const double tj1 = 2.0 * (r1_d * r1_d) * inv_rmax2 - 1.0;
+            acc_rv_1 += static_cast<float>(r1_d * gpu_clenshaw12_d(tj1, sh_cheb_crv_d));
+            acc_ro_1 += static_cast<float>(r1_d * gpu_clenshaw12_d(tj1, sh_cheb_cro_d));
+        }
+    }
+
     if (tid == 0) {
         float cur = (split_id == 0) ? tail_slope_f : 0.0f;
+        float cur_c = 0.0f;
         for (int j = 1; j < imax; ++j) {
             cur += sh_diff_slope_f[j];
             sh_diff_slope_f[j] = cur;
+            cur_c += sh_diff_const_f[j];
+            sh_diff_const_f[j] = cur_c;
         }
     }
     __syncthreads();
@@ -1399,7 +1911,7 @@ __global__ void kernel_molpot_fp32(
                 out_zpalph[out_base] = (imax > 0) ? __ldg(&sp_rv[sp_base]) : 0.0;
                 out_rototl[out_base] = (imax > 0) ? __ldg(&sp_ro[sp_base]) : 0.0;
             } else if (j0 < imax) {
-                out_zpalph[out_base + j0] = static_cast<double>(fmaf(sh_diff_slope_f[j0], r_j0, acc_rv_0)) +
+                out_zpalph[out_base + j0] = static_cast<double>(fmaf(sh_diff_slope_f[j0], r_j0, acc_rv_0 + sh_diff_const_f[j0])) +
                                              __ldg(&sp_rv[sp_base + j0]);
                 out_rototl[out_base + j0] = static_cast<double>(acc_ro_0 * r_j0) + __ldg(&sp_ro[sp_base + j0]);
             } else {
@@ -1409,7 +1921,7 @@ __global__ void kernel_molpot_fp32(
         }
         if (j1 < 441) {
             if (j1 < imax) {
-                out_zpalph[out_base + j1] = static_cast<double>(fmaf(sh_diff_slope_f[j1], r_j1, acc_rv_1)) +
+                out_zpalph[out_base + j1] = static_cast<double>(fmaf(sh_diff_slope_f[j1], r_j1, acc_rv_1 + sh_diff_const_f[j1])) +
                                              __ldg(&sp_rv[sp_base + j1]);
                 out_rototl[out_base + j1] = static_cast<double>(acc_ro_1 * r_j1) + __ldg(&sp_ro[sp_base + j1]);
             } else {
@@ -1419,13 +1931,13 @@ __global__ void kernel_molpot_fp32(
         }
     } else {
         if (j0 >= 1 && j0 < imax) {
-            const double dz = static_cast<double>(fmaf(sh_diff_slope_f[j0], r_j0, acc_rv_0));
+            const double dz = static_cast<double>(fmaf(sh_diff_slope_f[j0], r_j0, acc_rv_0 + sh_diff_const_f[j0]));
             const double dr = static_cast<double>(acc_ro_0 * r_j0);
             if (dz != 0.0) atomicAdd(&out_zpalph[out_base + j0], dz);
             if (dr != 0.0) atomicAdd(&out_rototl[out_base + j0], dr);
         }
         if (j1 >= 1 && j1 < imax) {
-            const double dz = static_cast<double>(fmaf(sh_diff_slope_f[j1], r_j1, acc_rv_1));
+            const double dz = static_cast<double>(fmaf(sh_diff_slope_f[j1], r_j1, acc_rv_1 + sh_diff_const_f[j1]));
             const double dr = static_cast<double>(acc_ro_1 * r_j1);
             if (dz != 0.0) atomicAdd(&out_zpalph[out_base + j1], dz);
             if (dr != 0.0) atomicAdd(&out_rototl[out_base + j1], dr);
@@ -1847,6 +2359,121 @@ __global__ void kernel_vxc_ref(
     }
 }
 
+constexpr int kVxcChebPanels = 64;
+constexpr int kVxcChebNodes = 8;
+constexpr int kVxcChebMaxRefine = 4;
+constexpr int kVxcChebSub = 8;
+constexpr double kVxcChebRsMin = 1.0e-4;
+constexpr double kVxcChebRsMax = 16.0;
+
+__device__ __forceinline__ const double* vxc_cheb_lookup(
+    double rsp,
+    double cheb_umin,
+    double cheb_umax,
+    double cheb_inv_h,
+    const double* cheb_c,
+    const unsigned char* cheb_ok,
+    const double* cheb_fc,
+    const unsigned char* cheb_fok,
+    double& t_out) {
+    if (!cheb_ok) return nullptr;
+    const double u = log(rsp);
+    if (u < cheb_umin || u > cheb_umax) return nullptr;
+    const double pos = (u - cheb_umin) * cheb_inv_h;
+    int p = static_cast<int>(pos);
+    if (p < 0) p = 0;
+    if (p >= kVxcChebPanels) p = kVxcChebPanels - 1;
+    const unsigned char status = cheb_ok[p];
+    if (status == 0) return nullptr;
+    const double frac = pos - static_cast<double>(p);
+    if (status == 1) {
+        t_out = 2.0 * frac - 1.0;
+        return cheb_c ? (cheb_c + p * kVxcChebNodes) : reinterpret_cast<const double*>(1);
+    }
+    const int slot = static_cast<int>(status) - 2;
+    const double fsub = frac * static_cast<double>(kVxcChebSub);
+    int s = static_cast<int>(fsub);
+    if (s < 0) s = 0;
+    if (s >= kVxcChebSub) s = kVxcChebSub - 1;
+    const int fidx = slot * kVxcChebSub + s;
+    if (!cheb_fok || !cheb_fok[fidx]) return nullptr;
+    t_out = 2.0 * (fsub - static_cast<double>(s)) - 1.0;
+    return cheb_fc ? (cheb_fc + fidx * kVxcChebNodes) : reinterpret_cast<const double*>(1);
+}
+
+__device__ __forceinline__ bool eval_hl_cheb_d(
+    double rsp,
+    double eken,
+    double a_hl,
+    double cheb_umin,
+    double cheb_umax,
+    double cheb_inv_h,
+    const double* cheb_c,
+    const unsigned char* cheb_ok,
+    const double* cheb_fc,
+    const unsigned char* cheb_fok,
+    double& out_re) {
+    double t = 0.0;
+    const double* c = vxc_cheb_lookup(rsp, cheb_umin, cheb_umax, cheb_inv_h, cheb_c, cheb_ok, cheb_fc, cheb_fok, t);
+    if (!c) return false;
+    const double two_t = 2.0 * t;
+    double b1 = 0.0, b2 = 0.0;
+    #pragma unroll
+    for (int k = 7; k >= 1; --k) {
+        const double b0 = __ldg(&c[k]) + two_t * b1 - b2;
+        b2 = b1;
+        b1 = b0;
+    }
+    const double g_val = __ldg(&c[0]) + t * b1 - b2;
+    constexpr double eta2 = kEtaVxc * kEtaVxc;
+    const double ef = 1.0 / ((a_hl * rsp) * (a_hl * rsp));
+    const double xk = (eken < 0.0) ? 1.0 : sqrt(1.0 + eken / ef);
+    const double wp2 = 4.0 * a_hl * rsp / (3.0 * kPi);
+    const double flg = log((xk + 1.0 + eta2) / (xk - 1.0 + eta2));
+    const double vedx = 1.5 * wp2 * (1.0 + (1.0 - xk * xk) / xk * 0.5 * flg);
+    out_re = -ef * (vedx + g_val);
+    return true;
+}
+
+__device__ __forceinline__ bool eval_hl_cheb_f32(
+    double rsp_d,
+    double eken_d,
+    double a_hl_d,
+    double cheb_umin,
+    double cheb_umax,
+    double cheb_inv_h,
+    const double* cheb_c,
+    const unsigned char* cheb_ok,
+    const double* cheb_fc,
+    const unsigned char* cheb_fok,
+    double& out_re) {
+    double t_d = 0.0;
+    const double* c = vxc_cheb_lookup(rsp_d, cheb_umin, cheb_umax, cheb_inv_h, cheb_c, cheb_ok, cheb_fc, cheb_fok, t_d);
+    if (!c) return false;
+    const float t = static_cast<float>(t_d);
+    const float two_t = 2.0f * t;
+    float b1 = 0.0f, b2 = 0.0f;
+    #pragma unroll
+    for (int k = 7; k >= 1; --k) {
+        const float b0 = static_cast<float>(__ldg(&c[k])) + two_t * b1 - b2;
+        b2 = b1;
+        b1 = b0;
+    }
+    const float g_val = static_cast<float>(__ldg(&c[0])) + t * b1 - b2;
+    constexpr float eta2 = 1.0e-6f;
+    constexpr float pi_f = static_cast<float>(kPi);
+    const float rsp = static_cast<float>(rsp_d);
+    const float eken = static_cast<float>(eken_d);
+    const float a_f = static_cast<float>(a_hl_d);
+    const float ef = 1.0f / ((a_f * rsp) * (a_f * rsp));
+    const float xk = (eken < 0.0f) ? 1.0f : sqrtf(1.0f + eken / ef);
+    const float wp2 = 4.0f * a_f * rsp / (3.0f * pi_f);
+    const float flg = __logf((xk + 1.0f + eta2) / (xk - 1.0f + eta2));
+    const float vedx = 1.5f * wp2 * (1.0f + (1.0f - xk * xk) / xk * 0.5f * flg);
+    out_re = -static_cast<double>(ef * (vedx + g_val));
+    return true;
+}
+
 __global__ void kernel_vxc(
     int sub_ne,
     int n_envs,
@@ -1861,6 +2488,13 @@ __global__ void kernel_vxc(
     const double* __restrict__ ref_re,
     const double* __restrict__ ref_im,
     const double* __restrict__ eken_arr,
+    const double* __restrict__ cheb_c_all,
+    const unsigned char* __restrict__ cheb_ok_all,
+    const double* __restrict__ cheb_fc_all,
+    const unsigned char* __restrict__ cheb_fok_all,
+    double cheb_umin,
+    double cheb_umax,
+    double cheb_inv_h,
     int irho,
     int imvhl,
     int nedhlp,
@@ -1888,15 +2522,32 @@ __global__ void kernel_vxc(
     const double* rsv = (irho != 0) ? (rs_vxc_env + static_cast<size_t>(e) * 441) : nullptr;
     const double* rs_ref = (ref_e >= 0) ? (rs_vxc_env + static_cast<size_t>(ref_e) * 441) : nullptr;
     const size_t ref_off = (ref_e >= 0) ? ((static_cast<size_t>(sb) * n_species + s) * 441) : 0;
+    const double* cheb_c = cheb_c_all ? (cheb_c_all + static_cast<size_t>(sb) * kVxcChebPanels * kVxcChebNodes) : nullptr;
+    const unsigned char* cheb_ok = cheb_ok_all ? (cheb_ok_all + static_cast<size_t>(sb) * kVxcChebPanels) : nullptr;
+    const double* cheb_fc = cheb_fc_all ? (cheb_fc_all + static_cast<size_t>(sb) * kVxcChebMaxRefine * kVxcChebSub * kVxcChebNodes) : nullptr;
+    const unsigned char* cheb_fok = cheb_fok_all ? (cheb_fok_all + static_cast<size_t>(sb) * kVxcChebMaxRefine * kVxcChebSub) : nullptr;
 
     for (int k = 1 + threadIdx.x; k <= km; k += blockDim.x) {
         double vr = __ldg(&vc[k]);
         double vi = gamma_val;
         if (irho != 0) {
             const double rsp = __ldg(&rsv[k]);
+            double re_cheb = 0.0;
+            const bool cheb_hit = (k <= km_ref && fabs(rsp - __ldg(&rs_ref[k])) <= 1.0e-9 * __ldg(&rs_ref[k]))
+                ? false
+                : ((prec_mode == PHAGEN_PRECISION_SINGLE)
+                    ? eval_hl_cheb_f32(rsp, eken, a_hl, cheb_umin, cheb_umax, cheb_inv_h, cheb_c, cheb_ok, cheb_fc, cheb_fok, re_cheb)
+                    : eval_hl_cheb_d(rsp, eken, a_hl, cheb_umin, cheb_umax, cheb_inv_h, cheb_c, cheb_ok, cheb_fc, cheb_fok, re_cheb));
             if (k <= km_ref && fabs(rsp - __ldg(&rs_ref[k])) <= 1.0e-9 * __ldg(&rs_ref[k])) {
                 vr += __ldg(&ref_re[ref_off + k]);
                 if (imvhl != 0) vi += __ldg(&ref_im[ref_off + k]);
+            } else if (cheb_hit) {
+                vr += re_cheb;
+                if (imvhl != 0) {
+                    vi += (prec_mode == PHAGEN_PRECISION_DOUBLE)
+                        ? eval_hl_imag_d(rsp, eken, a_hl, sqr3)
+                        : eval_hl_imag_f32(rsp, eken, a_hl);
+                }
             } else {
                 vr += (prec_mode == PHAGEN_PRECISION_DOUBLE)
                     ? eval_hl_real_d(rsp, eken, nedhlp, a_hl)
@@ -1935,8 +2586,19 @@ __global__ void kernel_vxc_collect_count(
     const double* __restrict__ rs_vxc_env,
     const double* __restrict__ ref_re,
     const double* __restrict__ ref_im,
+    const double* __restrict__ eken_arr,
+    const double* __restrict__ cheb_c_all,
+    const unsigned char* __restrict__ cheb_ok_all,
+    const double* __restrict__ cheb_fc_all,
+    const unsigned char* __restrict__ cheb_fok_all,
+    double cheb_umin,
+    double cheb_umax,
+    double cheb_inv_h,
     int imvhl,
     double gamma_val,
+    int prec_mode,
+    double a_hl,
+    double sqr3,
     double2* __restrict__ ztmp_batch,
     int* __restrict__ bin_counts) {
     const int task = blockIdx.x;
@@ -1944,6 +2606,7 @@ __global__ void kernel_vxc_collect_count(
     const int e = task - sb * n_envs;
     const int s = env_sp[e];
     const int km = env_kmax_max[e];
+    const double eken = eken_arr[sb];
     const double* rad = sp_rad + static_cast<size_t>(s) * 441;
     const double* vc = vcoul_env + static_cast<size_t>(e) * 441;
     double2* dst = ztmp_batch + (static_cast<size_t>(sb) * n_envs + e) * 442;
@@ -1957,12 +2620,30 @@ __global__ void kernel_vxc_collect_count(
     const double* rsv = rs_vxc_env + static_cast<size_t>(e) * 441;
     const double* rs_ref = (ref_e >= 0) ? (rs_vxc_env + static_cast<size_t>(ref_e) * 441) : nullptr;
     const size_t ref_off = (ref_e >= 0) ? ((static_cast<size_t>(sb) * n_species + s) * 441) : 0;
+    const double* cheb_c = cheb_c_all ? (cheb_c_all + static_cast<size_t>(sb) * kVxcChebPanels * kVxcChebNodes) : nullptr;
+    const unsigned char* cheb_ok = cheb_ok_all ? (cheb_ok_all + static_cast<size_t>(sb) * kVxcChebPanels) : nullptr;
+    const double* cheb_fc = cheb_fc_all ? (cheb_fc_all + static_cast<size_t>(sb) * kVxcChebMaxRefine * kVxcChebSub * kVxcChebNodes) : nullptr;
+    const unsigned char* cheb_fok = cheb_fok_all ? (cheb_fok_all + static_cast<size_t>(sb) * kVxcChebMaxRefine * kVxcChebSub) : nullptr;
 
     for (int k = 1 + threadIdx.x; k <= km; k += blockDim.x) {
         const double rsp = __ldg(&rsv[k]);
-        if (k <= km_ref && fabs(rsp - __ldg(&rs_ref[k])) <= 1.0e-9 * __ldg(&rs_ref[k])) {
+        double re_cheb = 0.0;
+        const bool is_ref = (k <= km_ref && fabs(rsp - __ldg(&rs_ref[k])) <= 1.0e-9 * __ldg(&rs_ref[k]));
+        const bool is_cheb = !is_ref && ((prec_mode == PHAGEN_PRECISION_SINGLE)
+            ? eval_hl_cheb_f32(rsp, eken, a_hl, cheb_umin, cheb_umax, cheb_inv_h, cheb_c, cheb_ok, cheb_fc, cheb_fok, re_cheb)
+            : eval_hl_cheb_d(rsp, eken, a_hl, cheb_umin, cheb_umax, cheb_inv_h, cheb_c, cheb_ok, cheb_fc, cheb_fok, re_cheb));
+        if (is_ref) {
             const double vr = __ldg(&vc[k]) + __ldg(&ref_re[ref_off + k]);
             const double vi = gamma_val + ((imvhl != 0) ? __ldg(&ref_im[ref_off + k]) : 0.0);
+            const double rk = __ldg(&rad[k]);
+            dst[k] = make_double2(-vr * rk, -vi * rk);
+        } else if (is_cheb) {
+            const double vr = __ldg(&vc[k]) + re_cheb;
+            const double vi = gamma_val + ((imvhl != 0)
+                ? ((prec_mode == PHAGEN_PRECISION_SINGLE)
+                    ? eval_hl_imag_f32(rsp, eken, a_hl)
+                    : eval_hl_imag_d(rsp, eken, a_hl, sqr3))
+                : 0.0);
             const double rk = __ldg(&rad[k]);
             dst[k] = make_double2(-vr * rk, -vi * rk);
         } else {
@@ -1998,6 +2679,11 @@ __global__ void kernel_vxc_scatter(
     const int* __restrict__ env_kmax_max,
     const int* __restrict__ sp_ref_env,
     const double* __restrict__ rs_vxc_env,
+    const unsigned char* __restrict__ cheb_ok_all,
+    const unsigned char* __restrict__ cheb_fok_all,
+    double cheb_umin,
+    double cheb_umax,
+    double cheb_inv_h,
     int* __restrict__ bin_cursor,
     int* __restrict__ miss_tasks) {
     const int task = blockIdx.x;
@@ -2009,10 +2695,15 @@ __global__ void kernel_vxc_scatter(
     const int km_ref = (ref_e >= 0) ? env_kmax_max[ref_e] : 0;
     const double* rsv = rs_vxc_env + static_cast<size_t>(e) * 441;
     const double* rs_ref = (ref_e >= 0) ? (rs_vxc_env + static_cast<size_t>(ref_e) * 441) : nullptr;
+    const unsigned char* cheb_ok = cheb_ok_all ? (cheb_ok_all + static_cast<size_t>(sb) * kVxcChebPanels) : nullptr;
+    const unsigned char* cheb_fok = cheb_fok_all ? (cheb_fok_all + static_cast<size_t>(sb) * kVxcChebMaxRefine * kVxcChebSub) : nullptr;
 
     for (int k = 1 + threadIdx.x; k <= km; k += blockDim.x) {
         const double rsp = __ldg(&rsv[k]);
-        if (!(k <= km_ref && fabs(rsp - __ldg(&rs_ref[k])) <= 1.0e-9 * __ldg(&rs_ref[k]))) {
+        double t_unused = 0.0;
+        const bool is_ref = (k <= km_ref && fabs(rsp - __ldg(&rs_ref[k])) <= 1.0e-9 * __ldg(&rs_ref[k]));
+        const bool is_cheb = !is_ref && (vxc_cheb_lookup(rsp, cheb_umin, cheb_umax, cheb_inv_h, nullptr, cheb_ok, nullptr, cheb_fok, t_unused) != nullptr);
+        if (!is_ref && !is_cheb) {
             const int bin = sb * 256 + vxc_rs_bin(rsp);
             const int slot = atomicAdd(&bin_cursor[bin], 1);
             miss_tasks[slot] = task * 441 + k;
@@ -2098,6 +2789,19 @@ __global__ void kernel_vxc_eval_fp64(
     const double vi = gamma_val + ((imvhl != 0) ? eval_hl_imag_d(rsp, eken, a_hl, sqr3) : 0.0);
     const double rk = __ldg(&sp_rad[static_cast<size_t>(s) * 441 + k]);
     ztmp_batch[static_cast<size_t>(task) * 442 + k] = make_double2(-vr * rk, -vi * rk);
+}
+
+__global__ void kernel_vxc_scatter_vals(
+    int n_tasks,
+    const int* __restrict__ tasks,
+    const double2* __restrict__ vals,
+    double2* __restrict__ ztmp_batch) {
+    const int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= n_tasks) return;
+    const int packed = __ldg(&tasks[idx]);
+    const int task = packed / 441;
+    const int k = packed - task * 441;
+    ztmp_batch[static_cast<size_t>(task) * 442 + k] = vals[idx];
 }
 
 __device__ __forceinline__ void cinterp_quad_d(
@@ -3221,6 +3925,662 @@ int launch_continuum_batch_fp32(
     return 0;
 }
 
+/* ===================== HUNT #10: GPU 2-PASS CSR + MOLPOT HELPERS ===================== */
+
+template <typename NodeT>
+__device__ __forceinline__ double dev_aabb_min_dist_sq(double cx0, double cy0, double cz0, const NodeT& n) {
+    const double qx = (cx0 < n.minx) ? (n.minx - cx0) : ((cx0 > n.maxx) ? (cx0 - n.maxx) : 0.0);
+    const double qy = (cy0 < n.miny) ? (n.miny - cy0) : ((cy0 > n.maxy) ? (cy0 - n.maxy) : 0.0);
+    const double qz = (cz0 < n.minz) ? (n.minz - cz0) : ((cz0 > n.maxz) ? (cz0 - n.maxz) : 0.0);
+    return qx * qx + qy * qy + qz * qz;
+}
+
+template <typename NodeT>
+__device__ __forceinline__ double dev_aabb_max_dist_sq(double cx0, double cy0, double cz0, const NodeT& n) {
+    const double mx = fmax(cx0 - n.minx, n.maxx - cx0);
+    const double my = fmax(cy0 - n.miny, n.maxy - cy0);
+    const double mz = fmax(cz0 - n.minz, n.maxz - cz0);
+    return mx * mx + my * my + mz * mz;
+}
+
+template <typename NodeT>
+__device__ __forceinline__ bool dev_eval_multipole_zone2(
+    const NodeT& n, double px0, double py0, double pz0, double& tail_acc) {
+    if (!n.has_nonzero_crv) return true;
+    const double Rx = px0 - n.cx;
+    const double Ry = py0 - n.cy;
+    const double Rz = pz0 - n.cz;
+    const double R2 = Rx * Rx + Ry * Ry + Rz * Rz;
+    const double R = sqrt(R2);
+    if (n.rho >= 0.35 * R) return false;
+    const double ratio = n.rho / R;
+    const double err_bound = n.q_abs * (ratio * ratio * ratio) / (R * (1.0 - ratio));
+    if (err_bound > 1.0e-8) return false;
+    const double invR = 1.0 / R;
+    const double invR2 = invR * invR;
+    const double invR3 = invR2 * invR;
+    const double invR5 = invR3 * invR2;
+    const double rMr = Rx * (n.mxx * Rx + 2.0 * n.mxy * Ry + 2.0 * n.mxz * Rz)
+                     + Ry * (n.myy * Ry + 2.0 * n.myz * Rz)
+                     + Rz * (n.mzz * Rz);
+    const double rP = Rx * n.px + Ry * n.py + Rz * n.pz;
+    tail_acc += n.q_sum * invR + rP * invR3 + 0.5 * (3.0 * rMr - n.tr_m * R2) * invR5;
+    return true;
+}
+
+constexpr int kCsrWarpsPerBlock = 4;
+constexpr int kCsrThreadsPerBlock = kCsrWarpsPerBlock * 32;
+
+template <bool kCountOnly>
+__device__ __forceinline__ void dev_csr_traverse_env(
+    int lane,
+    int rep_a,
+    double cx0,
+    double cy0,
+    double cz0,
+    double r_lim,
+    double r_max_a,
+    double max_z1_cut,
+    double min_rad437,
+    double cl_minx, double cl_maxx,
+    double cl_miny, double cl_maxy,
+    double cl_minz, double cl_maxz,
+    double origin_x, double origin_y, double origin_z,
+    float pad_f,
+    const double* __restrict__ sp_r_z1_cut,
+    const double* __restrict__ sp_rad437,
+    const double* __restrict__ sp_rad439,
+    const double* __restrict__ sp_crv,
+    const double* __restrict__ gx,
+    const double* __restrict__ gy,
+    const double* __restrict__ gz,
+    const float* __restrict__ fx,
+    const float* __restrict__ fy,
+    const float* __restrict__ fz,
+    const int* __restrict__ gsp,
+    const int* __restrict__ gorig,
+    const double* __restrict__ gcrv,
+    const PhagenGridCell* __restrict__ cells,
+    int n_macro,
+    const PhagenGridMacroCell* __restrict__ macro_cells,
+    const int* __restrict__ macro_child_ids,
+    int& z1_cnt_or_cur,
+    int& z3_cnt_or_cur,
+    double& tail_acc,
+    int* __restrict__ out_nbr_sp,
+    double* __restrict__ out_nbr_dist,
+    int* __restrict__ out_nbr_mult) {
+
+    const double r2 = r_lim * r_lim;
+    const double max_z1_lim = max_z1_cut + r_max_a;
+    const double min_z2_hi = min_rad437 - r_max_a;
+    const bool can_skip_z2 = (max_z1_lim < min_z2_hi);
+    const double z1_lim_pad = max_z1_lim + 1.0e-9;
+    const double z1_lim2 = z1_lim_pad * z1_lim_pad;
+    const double z2_hi_pad = fmax(0.0, min_z2_hi - 1.0e-9);
+    const double z2_hi2 = fmin(r2, z2_hi_pad * z2_hi_pad);
+
+    struct ClBox { double minx, maxx, miny, maxy, minz, maxz; };
+    const ClBox clbox{cl_minx, cl_maxx, cl_miny, cl_maxy, cl_minz, cl_maxz};
+    const double d2_max_cl = dev_aabb_max_dist_sq(cx0, cy0, cz0, clbox);
+    const bool zone3_empty = (min_z2_hi > 0.0) && (d2_max_cl < z2_hi_pad * z2_hi_pad);
+
+    const float ex_f = __double2float_rn(cx0 - origin_x);
+    const float ey_f = __double2float_rn(cy0 - origin_y);
+    const float ez_f = __double2float_rn(cz0 - origin_z);
+    const float r_lim_pad_f = __double2float_ru(r_lim) + pad_f;
+    const float r_lim_pad_f2 = r_lim_pad_f * r_lim_pad_f;
+    const unsigned lo_mask = (1u << lane) - 1u;
+
+    for (int m = 0; m < n_macro; ++m) {
+        const PhagenGridMacroCell mc = macro_cells[m];
+        const double d2_min = dev_aabb_min_dist_sq(cx0, cy0, cz0, mc);
+        if (d2_min > r2) continue;
+        if (can_skip_z2 && d2_min > z1_lim2) {
+            const double d2_max = dev_aabb_max_dist_sq(cx0, cy0, cz0, mc);
+            const bool inside_z2 = zone3_empty ? (d2_max <= r2) : (d2_max < z2_hi2);
+            if (inside_z2) {
+                if (!mc.has_nonzero_crv) continue;
+                if constexpr (!kCountOnly) {
+                    continue;
+                } else {
+                    double t_mp = 0.0;
+                    if (dev_eval_multipole_zone2(mc, cx0, cy0, cz0, t_mp)) {
+                        if (lane == 0) tail_acc += t_mp;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        const int ch_beg = mc.child_off;
+        const int ch_end = ch_beg + mc.child_cnt;
+        for (int ci = ch_beg; ci < ch_end; ++ci) {
+            const int cid = macro_child_ids[ci];
+            const PhagenGridCell c = cells[cid];
+            const double cd2_min = dev_aabb_min_dist_sq(cx0, cy0, cz0, c);
+            if (cd2_min > r2) continue;
+            if (can_skip_z2 && cd2_min > z1_lim2) {
+                const double cd2_max = dev_aabb_max_dist_sq(cx0, cy0, cz0, c);
+                const bool c_inside_z2 = zone3_empty ? (cd2_max <= r2) : (cd2_max < z2_hi2);
+                if (c_inside_z2) {
+                    if (!c.has_nonzero_crv) continue;
+                    if constexpr (!kCountOnly) {
+                        continue;
+                    } else {
+                        double t_mp = 0.0;
+                        if (dev_eval_multipole_zone2(c, cx0, cy0, cz0, t_mp)) {
+                            if (lane == 0) tail_acc += t_mp;
+                        } else {
+                            for (int idx = c.start + lane; idx < c.end; idx += 32) {
+                                const double q = __ldg(&gcrv[idx]);
+                                if (q != 0.0 && __ldg(&gorig[idx]) != rep_a) {
+                                    const double rx = __ldg(&gx[idx]) - cx0;
+                                    const double ry = __ldg(&gy[idx]) - cy0;
+                                    const double rz = __ldg(&gz[idx]) - cz0;
+                                    tail_acc += q / sqrt(rx * rx + ry * ry + rz * rz);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            // Boundary fine cell: warp-uniform loop with FP32 shifted pre-filter + exact FP64 check
+            for (int base = c.start; base < c.end; base += 32) {
+                const int idx = base + lane;
+                bool is_z1 = false;
+                bool is_z3 = false;
+                int sp_b = 0;
+                double d_out = 0.0;
+                if (idx < c.end) {
+                    const float dxf = __ldg(&fx[idx]) - ex_f;
+                    const float dyf = __ldg(&fy[idx]) - ey_f;
+                    const float dzf = __ldg(&fz[idx]) - ez_f;
+                    const float d2_f = fmaf(dzf, dzf, fmaf(dyf, dyf, dxf * dxf));
+                    if (d2_f <= r_lim_pad_f2) {
+                        const int orig = __ldg(&gorig[idx]);
+                        if (orig != rep_a) {
+                            const double rx = __ldg(&gx[idx]) - cx0;
+                            const double ry = __ldg(&gy[idx]) - cy0;
+                            const double rz = __ldg(&gz[idx]) - cz0;
+                            const double d2 = rx * rx + ry * ry + rz * rz;
+                            if (d2 <= r2) {
+                                sp_b = __ldg(&gsp[idx]);
+                                const double z1_lim = __ldg(&sp_r_z1_cut[sp_b]) + r_max_a;
+                                if (d2 <= z1_lim * z1_lim) {
+                                    is_z1 = true;
+                                    d_out = sqrt(d2);
+                                } else {
+                                    const double z2_hi = __ldg(&sp_rad437[sp_b]) - r_max_a;
+                                    if (zone3_empty || d2 < z2_hi * z2_hi) {
+                                        if constexpr (kCountOnly) {
+                                            const double q = __ldg(&sp_crv[sp_b]);
+                                            if (q != 0.0) tail_acc += q / sqrt(d2);
+                                        }
+                                    } else {
+                                        const double z3_hi = __ldg(&sp_rad439[sp_b]) + r_max_a;
+                                        if (d2 <= z3_hi * z3_hi) {
+                                            is_z3 = true;
+                                            d_out = sqrt(d2);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                const unsigned m1 = __ballot_sync(0xffffffffu, is_z1);
+                const unsigned m3 = __ballot_sync(0xffffffffu, is_z3);
+                if constexpr (kCountOnly) {
+                    z1_cnt_or_cur += __popc(m1);
+                    z3_cnt_or_cur += __popc(m3);
+                } else {
+                    if (is_z1) {
+                        const int pos = z1_cnt_or_cur + __popc(m1 & lo_mask);
+                        out_nbr_sp[pos] = sp_b;
+                        out_nbr_dist[pos] = d_out;
+                        out_nbr_mult[pos] = 1;
+                    }
+                    if (is_z3) {
+                        const int pos = z3_cnt_or_cur + __popc(m3 & lo_mask);
+                        out_nbr_sp[pos] = sp_b;
+                        out_nbr_dist[pos] = d_out;
+                        out_nbr_mult[pos] = 1;
+                    }
+                    z1_cnt_or_cur += __popc(m1);
+                    z3_cnt_or_cur += __popc(m3);
+                }
+            }
+        }
+    }
+}
+
+__global__ void kernel_csr_count_tail(
+    int n_envs,
+    double max_z1_cut,
+    double min_rad437,
+    double cl_minx, double cl_maxx,
+    double cl_miny, double cl_maxy,
+    double cl_minz, double cl_maxz,
+    double origin_x, double origin_y, double origin_z,
+    float pad_f,
+    const double* __restrict__ sp_r_z1_cut,
+    const double* __restrict__ sp_rad437,
+    const double* __restrict__ sp_rad439,
+    const double* __restrict__ sp_crv,
+    const double* __restrict__ gx,
+    const double* __restrict__ gy,
+    const double* __restrict__ gz,
+    const float* __restrict__ fx,
+    const float* __restrict__ fy,
+    const float* __restrict__ fz,
+    const int* __restrict__ gsp,
+    const int* __restrict__ gorig,
+    const double* __restrict__ gcrv,
+    const PhagenGridCell* __restrict__ cells,
+    int n_macro,
+    const PhagenGridMacroCell* __restrict__ macro_cells,
+    const int* __restrict__ macro_child_ids,
+    const int* __restrict__ env_rep,
+    const double* __restrict__ env_pos_x,
+    const double* __restrict__ env_pos_y,
+    const double* __restrict__ env_pos_z,
+    const double* __restrict__ env_rlim,
+    const double* __restrict__ env_rmax_a,
+    int* __restrict__ out_z1_cnt,
+    int* __restrict__ out_z3_cnt,
+    double* __restrict__ out_tail_slope) {
+
+    const int global_warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    if (global_warp >= n_envs) return;
+    const int lane = threadIdx.x & 31;
+    const int e = global_warp;
+
+    int z1_cnt = 0;
+    int z3_cnt = 0;
+    double tail_acc = 0.0;
+    dev_csr_traverse_env<true>(
+        lane, env_rep[e], env_pos_x[e], env_pos_y[e], env_pos_z[e],
+        env_rlim[e], env_rmax_a[e], max_z1_cut, min_rad437,
+        cl_minx, cl_maxx, cl_miny, cl_maxy, cl_minz, cl_maxz,
+        origin_x, origin_y, origin_z, pad_f,
+        sp_r_z1_cut, sp_rad437, sp_rad439, sp_crv,
+        gx, gy, gz, fx, fy, fz, gsp, gorig, gcrv,
+        cells, n_macro, macro_cells, macro_child_ids,
+        z1_cnt, z3_cnt, tail_acc,
+        nullptr, nullptr, nullptr);
+
+    #pragma unroll
+    for (int off = 16; off >= 1; off >>= 1) {
+        tail_acc += __shfl_down_sync(0xffffffffu, tail_acc, off);
+    }
+    if (lane == 0) {
+        out_z1_cnt[e] = z1_cnt;
+        out_z3_cnt[e] = z3_cnt;
+        out_tail_slope[e] = tail_acc;
+    }
+}
+
+__global__ void kernel_csr_fill(
+    int c0,
+    int bc,
+    double max_z1_cut,
+    double min_rad437,
+    double cl_minx, double cl_maxx,
+    double cl_miny, double cl_maxy,
+    double cl_minz, double cl_maxz,
+    double origin_x, double origin_y, double origin_z,
+    float pad_f,
+    const double* __restrict__ sp_r_z1_cut,
+    const double* __restrict__ sp_rad437,
+    const double* __restrict__ sp_rad439,
+    const double* __restrict__ sp_crv,
+    const double* __restrict__ gx,
+    const double* __restrict__ gy,
+    const double* __restrict__ gz,
+    const float* __restrict__ fx,
+    const float* __restrict__ fy,
+    const float* __restrict__ fz,
+    const int* __restrict__ gsp,
+    const int* __restrict__ gorig,
+    const double* __restrict__ gcrv,
+    const PhagenGridCell* __restrict__ cells,
+    int n_macro,
+    const PhagenGridMacroCell* __restrict__ macro_cells,
+    const int* __restrict__ macro_child_ids,
+    const int* __restrict__ env_rep,
+    const double* __restrict__ env_pos_x,
+    const double* __restrict__ env_pos_y,
+    const double* __restrict__ env_pos_z,
+    const double* __restrict__ env_rlim,
+    const double* __restrict__ env_rmax_a,
+    const int* __restrict__ chunk_nbr_off,
+    const int* __restrict__ chunk_z1_end,
+    int* __restrict__ out_nbr_sp,
+    double* __restrict__ out_nbr_dist,
+    int* __restrict__ out_nbr_mult) {
+
+    const int global_warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    if (global_warp >= bc) return;
+    const int lane = threadIdx.x & 31;
+    const int lc = global_warp;
+    const int e = c0 + lc;
+
+    int z1_cur = chunk_nbr_off[lc];
+    int z3_cur = chunk_z1_end[lc];
+    double dummy_tail = 0.0;
+    dev_csr_traverse_env<false>(
+        lane, env_rep[e], env_pos_x[e], env_pos_y[e], env_pos_z[e],
+        env_rlim[e], env_rmax_a[e], max_z1_cut, min_rad437,
+        cl_minx, cl_maxx, cl_miny, cl_maxy, cl_minz, cl_maxz,
+        origin_x, origin_y, origin_z, pad_f,
+        sp_r_z1_cut, sp_rad437, sp_rad439, sp_crv,
+        gx, gy, gz, fx, fy, fz, gsp, gorig, gcrv,
+        cells, n_macro, macro_cells, macro_child_ids,
+        z1_cur, z3_cur, dummy_tail,
+        out_nbr_sp, out_nbr_dist, out_nbr_mult);
+}
+
+struct MolpotHostTables {
+    bool use_fp64 = false;
+    bool use_fp32 = false;
+    bool use_hybrid = false;
+    size_t sz_sp_all = 0;
+    std::vector<SpMolpotMeta> h_meta;
+    std::vector<double> h_xref, h_rv_a0, h_roq_a0;
+    std::vector<float> h_rad_f, h_xref_f, h_rv_a0_f, h_roq_a0_f;
+    std::vector<float> h_rv_a1_f, h_rv_a2_f, h_rv_a3_f, h_roq_a1_f, h_roq_a2_f, h_roq_a3_f;
+};
+
+inline void build_molpot_host_tables(
+    int eff_prec, int n_species, int n_centers, int nnbr_total,
+    const double* sp_rad, const double* sp_rv, const double* sp_ro,
+    const double* sp_snlo_rv, const double* sp_snlo_roq,
+    MolpotHostTables& t) {
+    t.use_fp64 = (eff_prec == PHAGEN_PRECISION_DOUBLE) ||
+                 (eff_prec == PHAGEN_PRECISION_MIXED && nnbr_total <= 2000 && n_centers <= 16);
+    t.use_fp32 = (eff_prec == PHAGEN_PRECISION_SINGLE);
+    t.use_hybrid = !t.use_fp64 && !t.use_fp32;
+
+    t.h_meta.resize(n_species);
+    double z1_tol = 1.0e-8;
+    if (const char* zt = std::getenv("MSSPEC_PHAGEN_Z1_TOL")) {
+        double v = std::strtod(zt, nullptr);
+        if (v > 0.0) z1_tol = v;
+    }
+    if (!t.use_fp64) {
+        const size_t n_sp_pts = static_cast<size_t>(n_species) * 441;
+        if (t.use_hybrid) {
+            t.h_xref.assign(n_sp_pts, 0.0);
+            t.h_rv_a0.assign(n_sp_pts, 0.0);
+            t.h_roq_a0.assign(n_sp_pts, 0.0);
+        } else {
+            t.h_rad_f.assign(n_sp_pts, 0.0f);
+            t.h_xref_f.assign(n_sp_pts, 0.0f);
+            t.h_rv_a0_f.assign(n_sp_pts, 0.0f);
+            t.h_roq_a0_f.assign(n_sp_pts, 0.0f);
+        }
+        t.h_rv_a1_f.assign(n_sp_pts, 0.0f);
+        t.h_rv_a2_f.assign(n_sp_pts, 0.0f);
+        t.h_rv_a3_f.assign(n_sp_pts, 0.0f);
+        t.h_roq_a1_f.assign(n_sp_pts, 0.0f);
+        t.h_roq_a2_f.assign(n_sp_pts, 0.0f);
+        t.h_roq_a3_f.assign(n_sp_pts, 0.0f);
+    }
+    for (int s = 0; s < n_species; ++s) {
+        const double* r = sp_rad + static_cast<size_t>(s) * 441;
+        const double* rv = sp_rv + static_cast<size_t>(s) * 441;
+        const double* ro = sp_ro + static_cast<size_t>(s) * 441;
+        const double* sn_rv = sp_snlo_rv + static_cast<size_t>(s) * 441;
+        const double* sn_roq = sp_snlo_roq + static_cast<size_t>(s) * 441;
+        SpMolpotMeta m{};
+        m.r1 = r[1];
+        m.inv_r1 = (m.r1 > 0.0) ? (1.0 / m.r1) : 0.0;
+        m.inv_40r1 = (m.r1 > 0.0) ? (1.0 / (40.0 * m.r1)) : 0.0;
+        m.r439 = r[439];
+        m.c_rv = rv[440];
+        int j_last = 1;
+        for (int j = 1; j < 441; ++j) {
+            if (std::abs(ro[j]) > z1_tol || std::abs(rv[j] - m.c_rv) > std::max(1.0e-12, z1_tol)) {
+                j_last = j;
+            }
+        }
+        m.r_z1_cut = r[std::min(439, j_last + 5)];
+        m.snlo_rv_439 = sn_rv[439];
+        m.snlo_rv_440 = sn_rv[440];
+        m.snlo_roq_440 = sn_roq[440];
+        m.r1_f = static_cast<float>(m.r1);
+        m.inv_r1_f = (m.r1_f > 0.0f) ? (1.0f / m.r1_f) : 0.0f;
+        m.inv_40r1_f = (m.r1_f > 0.0f) ? (1.0f / (40.0f * m.r1_f)) : 0.0f;
+        m.r439_f = static_cast<float>(m.r439);
+        m.c_rv_f = static_cast<float>(m.c_rv);
+        m.r_z1_cut_f = static_cast<float>(m.r_z1_cut);
+        m.snlo_rv_439_f = static_cast<float>(sn_rv[439]);
+        m.snlo_roq_439_f = static_cast<float>(sn_roq[439]);
+        m.snlo_rv_440_f = static_cast<float>(sn_rv[440]);
+        m.snlo_roq_440_f = static_cast<float>(sn_roq[440]);
+        t.h_meta[s] = m;
+        if (!t.use_fp64) {
+            const size_t s_off = static_cast<size_t>(s) * 441;
+            double rv_adj[441];
+            for (int j = 0; j < 441; ++j) {
+                rv_adj[j] = sn_rv[j] - m.c_rv * r[j];
+                if (t.use_fp32) t.h_rad_f[s_off + j] = static_cast<float>(r[j]);
+            }
+            for (int idx = 1; idx <= 438; ++idx) {
+                int s0, s1, s2, s3;
+                double h, xref;
+                if (idx >= 40 && (idx % 40) == 0) {
+                    s0 = idx - 2; s1 = idx; s2 = idx + 1; s3 = idx + 2;
+                    h = r[idx + 1] - r[idx]; xref = r[idx];
+                } else if ((idx % 40) == 39 && idx < 439) {
+                    s0 = idx - 3; s1 = idx - 1; s2 = idx + 1; s3 = idx + 2;
+                    h = r[idx + 2] - r[idx + 1]; xref = r[idx - 1];
+                } else {
+                    s0 = idx - 1; s1 = idx; s2 = idx + 1; s3 = idx + 2;
+                    h = r[idx + 1] - r[idx]; xref = r[idx];
+                }
+                if (t.use_hybrid) t.h_xref[s_off + idx] = xref;
+                else t.h_xref_f[s_off + idx] = static_cast<float>(xref);
+                const double ih = 1.0 / h, ih2 = ih * ih, ih3 = ih2 * ih;
+                auto fill_c = [&](const double* z, double* a0_d, float* a0_f,
+                                  float* a1f, float* a2f, float* a3f) {
+                    const double y0 = z[s0], y1 = z[s1], y2 = z[s2], y3 = z[s3];
+                    const double k0 = -y0 / 6.0 + 0.5 * y1 - 0.5 * y2 + y3 / 6.0;
+                    const double k2 =  0.5 * y0 - y1 + 0.5 * y2;
+                    const double k1 = -y0 / 3.0 - 0.5 * y1 + y2 - y3 / 6.0;
+                    if (a0_d) a0_d[s_off + idx] = y1;
+                    if (a0_f) a0_f[s_off + idx] = static_cast<float>(y1);
+                    a1f[s_off + idx] = static_cast<float>(k1 * ih);
+                    a2f[s_off + idx] = static_cast<float>(k2 * ih2);
+                    a3f[s_off + idx] = static_cast<float>(k0 * ih3);
+                };
+                fill_c(rv_adj, t.use_hybrid ? t.h_rv_a0.data() : nullptr, t.use_fp32 ? t.h_rv_a0_f.data() : nullptr,
+                       t.h_rv_a1_f.data(), t.h_rv_a2_f.data(), t.h_rv_a3_f.data());
+                fill_c(sn_roq, t.use_hybrid ? t.h_roq_a0.data() : nullptr, t.use_fp32 ? t.h_roq_a0_f.data() : nullptr,
+                       t.h_roq_a1_f.data(), t.h_roq_a2_f.data(), t.h_roq_a3_f.data());
+            }
+        }
+    }
+
+    const size_t sz_sp_d = align256(static_cast<size_t>(n_species) * 441 * sizeof(double));
+    const size_t sz_sp_f = align256(static_cast<size_t>(n_species) * 441 * sizeof(float));
+    const size_t sz_meta = align256(static_cast<size_t>(n_species) * sizeof(SpMolpotMeta));
+    t.sz_sp_all = sz_meta + (
+        t.use_fp64 ? (5 * sz_sp_d)
+                   : (t.use_hybrid ? (6 * sz_sp_d + 6 * sz_sp_f) : (2 * sz_sp_d + 10 * sz_sp_f)));
+}
+
+struct MolpotDevicePtrs {
+    SpMolpotMeta* d_meta = nullptr;
+    double *d_sp_rad = nullptr, *d_sp_rv = nullptr, *d_sp_ro = nullptr;
+    double *d_sp_snlo_rv = nullptr, *d_sp_snlo_roq = nullptr;
+    double *d_sp_xref = nullptr, *d_sp_rv_a0 = nullptr, *d_sp_roq_a0 = nullptr;
+    float *d_sp_rad_f = nullptr, *d_sp_xref_f = nullptr, *d_sp_rv_a0_f = nullptr, *d_sp_roq_a0_f = nullptr;
+    float *d_sp_rv_a1_f = nullptr, *d_sp_rv_a2_f = nullptr, *d_sp_rv_a3_f = nullptr;
+    float *d_sp_roq_a1_f = nullptr, *d_sp_roq_a2_f = nullptr, *d_sp_roq_a3_f = nullptr;
+};
+
+inline bool place_and_upload_molpot_tables(
+    char* d_arena, size_t& cur, int n_species,
+    const double* sp_rad, const double* sp_rv, const double* sp_ro,
+    const double* sp_snlo_rv, const double* sp_snlo_roq,
+    const MolpotHostTables& t, cudaStream_t stream, MolpotDevicePtrs& p) {
+    const size_t raw_sp_bytes_d = static_cast<size_t>(n_species) * 441 * sizeof(double);
+    const size_t raw_sp_bytes_f = static_cast<size_t>(n_species) * 441 * sizeof(float);
+    place_ptr(d_arena, cur, p.d_meta, static_cast<size_t>(n_species) * sizeof(SpMolpotMeta));
+    if (t.use_fp64) {
+        place_ptr(d_arena, cur, p.d_sp_rad, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_rv, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_ro, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_snlo_rv, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_snlo_roq, raw_sp_bytes_d);
+    } else if (t.use_hybrid) {
+        place_ptr(d_arena, cur, p.d_sp_rad, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_rv, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_ro, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_xref, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_rv_a0, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_roq_a0, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_rv_a1_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_rv_a2_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_rv_a3_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_roq_a1_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_roq_a2_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_roq_a3_f, raw_sp_bytes_f);
+    } else {
+        place_ptr(d_arena, cur, p.d_sp_rv, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_ro, raw_sp_bytes_d);
+        place_ptr(d_arena, cur, p.d_sp_rad_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_xref_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_rv_a0_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_rv_a1_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_rv_a2_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_rv_a3_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_roq_a0_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_roq_a1_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_roq_a2_f, raw_sp_bytes_f);
+        place_ptr(d_arena, cur, p.d_sp_roq_a3_f, raw_sp_bytes_f);
+    }
+
+    if (!check_cuda(cudaMemcpyAsync(p.d_meta, t.h_meta.data(), static_cast<size_t>(n_species) * sizeof(SpMolpotMeta), cudaMemcpyHostToDevice, stream), "cpy meta")) {
+        return false;
+    }
+    if (t.use_fp64) {
+        if (!check_cuda(cudaMemcpyAsync(p.d_sp_rad, sp_rad, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rad") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv, sp_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rv") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_ro, sp_ro, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_ro") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_snlo_rv, sp_snlo_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_snlo_rv") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_snlo_roq, sp_snlo_roq, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_snlo_roq")) {
+            return false;
+        }
+    } else if (t.use_hybrid) {
+        if (!check_cuda(cudaMemcpyAsync(p.d_sp_rad, sp_rad, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rad") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv, sp_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rv") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_ro, sp_ro, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_ro") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_xref, t.h_xref.data(), raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy xref") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a0, t.h_rv_a0.data(), raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy rv_a0") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a0, t.h_roq_a0.data(), raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy roq_a0") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a1_f, t.h_rv_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a1f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a2_f, t.h_rv_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a2f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a3_f, t.h_rv_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a3f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a1_f, t.h_roq_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a1f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a2_f, t.h_roq_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a2f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a3_f, t.h_roq_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a3f")) {
+            return false;
+        }
+    } else {
+        if (!check_cuda(cudaMemcpyAsync(p.d_sp_rv, sp_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rv") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_ro, sp_ro, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_ro") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rad_f, t.h_rad_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy sp_rad_f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_xref_f, t.h_xref_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy xref_f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a0_f, t.h_rv_a0_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a0f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a1_f, t.h_rv_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a1f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a2_f, t.h_rv_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a2f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_rv_a3_f, t.h_rv_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a3f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a0_f, t.h_roq_a0_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a0f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a1_f, t.h_roq_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a1f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a2_f, t.h_roq_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a2f") ||
+            !check_cuda(cudaMemcpyAsync(p.d_sp_roq_a3_f, t.h_roq_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a3f")) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool launch_molpot_batch(
+    const MolpotHostTables& t, const MolpotDevicePtrs& p,
+    int n_species, int bc, int bnbr, int block_threads,
+    const int* d_center_sp, const int* d_center_imax, const double* d_center_tail,
+    const int* d_center_off, const int* d_center_z1_end,
+    const int* d_nbr_sp, const double* d_nbr_dist, const int* d_nbr_mult,
+    double* d_out_zpalph, double* d_out_rototl, cudaStream_t stream) {
+    const int s_tile_cap = (n_species == 1) ? 1 : 2;
+    const int use_molpot_cheb = phagen_molpot_cheb_enabled();
+    const int use_molpot_z3 = phagen_molpot_z3_enabled();
+    if (t.use_fp64) {
+        const size_t smem_bytes =
+            (static_cast<size_t>(s_tile_cap) * 3 * 441 + 441 + kMolpotNbrTile + 2 * 442 + 4 * kMolpotChebM) * sizeof(double) +
+            static_cast<size_t>(4 * kMolpotNbrTile + 2) * sizeof(int);
+        if (smem_bytes > 48000 && !check_cuda(cudaFuncSetAttribute(kernel_molpot_fp64, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_bytes)), "molpot_fp64 smem")) {
+            return false;
+        }
+        kernel_molpot_fp64<<<bc, block_threads, smem_bytes, stream>>>(
+            n_species, use_molpot_cheb, use_molpot_z3, p.d_meta, p.d_sp_rad, p.d_sp_rv, p.d_sp_ro, p.d_sp_snlo_rv, p.d_sp_snlo_roq,
+            bc, d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
+            d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl);
+        return check_cuda(cudaGetLastError(), "kernel_molpot_fp64");
+    }
+    if (t.use_hybrid) {
+        const size_t smem_bytes =
+            (static_cast<size_t>(s_tile_cap) * 4 * 441 + 441 + 2 * kMolpotNbrTile + 2 * 442 + 4 * kMolpotChebM) * sizeof(double) +
+            static_cast<size_t>(s_tile_cap) * 6 * 441 * sizeof(float) +
+            static_cast<size_t>(3 * kMolpotNbrTile + 2) * sizeof(int);
+        if (smem_bytes > 48000 && !check_cuda(cudaFuncSetAttribute(kernel_molpot_hybrid, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_bytes)), "molpot_hybrid smem")) {
+            return false;
+        }
+        int splits = 1;
+        if (bc < 64 && bnbr >= 256) {
+            splits = std::min(8, std::max(1, 64 / bc));
+            kernel_molpot_init_out<<<(bc * 441 + 255) / 256, 256, 0, stream>>>(
+                bc, d_center_sp, d_center_imax, p.d_sp_rv, p.d_sp_ro, d_out_zpalph, d_out_rototl);
+            if (!check_cuda(cudaGetLastError(), "kernel_molpot_init_out")) return false;
+        }
+        kernel_molpot_hybrid<<<bc * splits, block_threads, smem_bytes, stream>>>(
+            n_species, use_molpot_cheb, use_molpot_z3, p.d_meta, p.d_sp_rad, p.d_sp_xref, p.d_sp_rv_a0, p.d_sp_roq_a0,
+            p.d_sp_rv_a1_f, p.d_sp_rv_a2_f, p.d_sp_rv_a3_f,
+            p.d_sp_roq_a1_f, p.d_sp_roq_a2_f, p.d_sp_roq_a3_f,
+            p.d_sp_rv, p.d_sp_ro,
+            bc, splits, d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
+            d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl);
+        return check_cuda(cudaGetLastError(), "kernel_molpot_hybrid");
+    }
+    const size_t smem_bytes =
+        static_cast<size_t>(4 * kMolpotChebM) * sizeof(double) +
+        (static_cast<size_t>(s_tile_cap) * 10 * 441 + 441 + 2 * kMolpotNbrTile + 2 * 442) * sizeof(float) +
+        static_cast<size_t>(3 * kMolpotNbrTile + 2) * sizeof(int);
+    if (smem_bytes > 48000 && !check_cuda(cudaFuncSetAttribute(kernel_molpot_fp32, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_bytes)), "molpot_fp32 smem")) {
+        return false;
+    }
+    int splits = 1;
+    if (bc < 64 && bnbr >= 256) {
+        splits = std::min(8, std::max(1, 64 / bc));
+        kernel_molpot_init_out<<<(bc * 441 + 255) / 256, 256, 0, stream>>>(
+            bc, d_center_sp, d_center_imax, p.d_sp_rv, p.d_sp_ro, d_out_zpalph, d_out_rototl);
+        if (!check_cuda(cudaGetLastError(), "kernel_molpot_init_out")) return false;
+    }
+    kernel_molpot_fp32<<<bc * splits, block_threads, smem_bytes, stream>>>(
+        n_species, use_molpot_cheb, use_molpot_z3, p.d_meta, p.d_sp_rad_f, p.d_sp_xref_f,
+        p.d_sp_rv_a0_f, p.d_sp_rv_a1_f, p.d_sp_rv_a2_f, p.d_sp_rv_a3_f,
+        p.d_sp_roq_a0_f, p.d_sp_roq_a1_f, p.d_sp_roq_a2_f, p.d_sp_roq_a3_f,
+        p.d_sp_rv, p.d_sp_ro,
+        bc, splits, d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
+        d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl);
+    return check_cuda(cudaGetLastError(), "kernel_molpot_fp32");
+}
+
 } // namespace
 
 extern "C" {
@@ -3356,141 +4716,23 @@ int phagen_gpu_molpot(
     if (!sess.query_budget(vram_limit_bytes, budget)) return -1;
     sess.device_ok = true;
 
-    const bool use_fp64 = (eff_prec == PHAGEN_PRECISION_DOUBLE) ||
-                          (eff_prec == PHAGEN_PRECISION_MIXED && nnbr_total <= 2000 && n_centers <= 16);
-    const bool use_fp32 = (eff_prec == PHAGEN_PRECISION_SINGLE);
-    const bool use_hybrid = !use_fp64 && !use_fp32;
-
-    // Compute per-species metadata and precomputed cubic coefficients
-    std::vector<SpMolpotMeta> h_meta(n_species);
-    std::vector<double> h_xref, h_rv_a0, h_roq_a0;
-    std::vector<float> h_rad_f, h_xref_f, h_rv_a0_f, h_roq_a0_f;
-    std::vector<float> h_rv_a1_f, h_rv_a2_f, h_rv_a3_f, h_roq_a1_f, h_roq_a2_f, h_roq_a3_f;
-    double z1_tol = 1.0e-8;
-    if (const char* zt = std::getenv("MSSPEC_PHAGEN_Z1_TOL")) {
-        double v = std::strtod(zt, nullptr);
-        if (v > 0.0) z1_tol = v;
-    }
-    if (!use_fp64) {
-        const size_t n_sp_pts = static_cast<size_t>(n_species) * 441;
-        if (use_hybrid) {
-            h_xref.assign(n_sp_pts, 0.0);
-            h_rv_a0.assign(n_sp_pts, 0.0);
-            h_roq_a0.assign(n_sp_pts, 0.0);
-        } else {
-            h_rad_f.assign(n_sp_pts, 0.0f);
-            h_xref_f.assign(n_sp_pts, 0.0f);
-            h_rv_a0_f.assign(n_sp_pts, 0.0f);
-            h_roq_a0_f.assign(n_sp_pts, 0.0f);
-        }
-        h_rv_a1_f.assign(n_sp_pts, 0.0f);
-        h_rv_a2_f.assign(n_sp_pts, 0.0f);
-        h_rv_a3_f.assign(n_sp_pts, 0.0f);
-        h_roq_a1_f.assign(n_sp_pts, 0.0f);
-        h_roq_a2_f.assign(n_sp_pts, 0.0f);
-        h_roq_a3_f.assign(n_sp_pts, 0.0f);
-    }
-    for (int s = 0; s < n_species; ++s) {
-        const double* r = sp_rad + static_cast<size_t>(s) * 441;
-        const double* rv = sp_rv + static_cast<size_t>(s) * 441;
-        const double* ro = sp_ro + static_cast<size_t>(s) * 441;
-        const double* sn_rv = sp_snlo_rv + static_cast<size_t>(s) * 441;
-        const double* sn_roq = sp_snlo_roq + static_cast<size_t>(s) * 441;
-        SpMolpotMeta m{};
-        m.r1 = r[1];
-        m.inv_r1 = (m.r1 > 0.0) ? (1.0 / m.r1) : 0.0;
-        m.inv_40r1 = (m.r1 > 0.0) ? (1.0 / (40.0 * m.r1)) : 0.0;
-        m.r439 = r[439];
-        m.c_rv = rv[440];
-        int j_last = 1;
-        for (int j = 1; j < 441; ++j) {
-            if (std::abs(ro[j]) > z1_tol || std::abs(rv[j] - m.c_rv) > std::max(1.0e-12, z1_tol)) {
-                j_last = j;
-            }
-        }
-        m.r_z1_cut = r[std::min(439, j_last + 5)];
-        m.snlo_rv_440 = sn_rv[440];
-        m.snlo_roq_440 = sn_roq[440];
-        m.r1_f = static_cast<float>(m.r1);
-        m.inv_r1_f = (m.r1_f > 0.0f) ? (1.0f / m.r1_f) : 0.0f;
-        m.inv_40r1_f = (m.r1_f > 0.0f) ? (1.0f / (40.0f * m.r1_f)) : 0.0f;
-        m.r439_f = static_cast<float>(m.r439);
-        m.c_rv_f = static_cast<float>(m.c_rv);
-        m.r_z1_cut_f = static_cast<float>(m.r_z1_cut);
-        m.snlo_rv_439_f = static_cast<float>(sn_rv[439]);
-        m.snlo_roq_439_f = static_cast<float>(sn_roq[439]);
-        m.snlo_rv_440_f = static_cast<float>(sn_rv[440]);
-        m.snlo_roq_440_f = static_cast<float>(sn_roq[440]);
-        h_meta[s] = m;
-        if (!use_fp64) {
-            const size_t s_off = static_cast<size_t>(s) * 441;
-            double rv_adj[441];
-            for (int j = 0; j < 441; ++j) {
-                rv_adj[j] = sn_rv[j] - m.c_rv * r[j];
-                if (use_fp32) h_rad_f[s_off + j] = static_cast<float>(r[j]);
-            }
-            for (int idx = 1; idx <= 438; ++idx) {
-                int s0, s1, s2, s3;
-                double h, xref;
-                if (idx >= 40 && (idx % 40) == 0) {
-                    s0 = idx - 2; s1 = idx; s2 = idx + 1; s3 = idx + 2;
-                    h = r[idx + 1] - r[idx];
-                    xref = r[idx];
-                } else if ((idx % 40) == 39 && idx < 439) {
-                    s0 = idx - 3; s1 = idx - 1; s2 = idx + 1; s3 = idx + 2;
-                    h = r[idx + 2] - r[idx + 1];
-                    xref = r[idx - 1];
-                } else {
-                    s0 = idx - 1; s1 = idx; s2 = idx + 1; s3 = idx + 2;
-                    h = r[idx + 1] - r[idx];
-                    xref = r[idx];
-                }
-                if (use_hybrid) h_xref[s_off + idx] = xref;
-                else h_xref_f[s_off + idx] = static_cast<float>(xref);
-                const double ih = 1.0 / h;
-                const double ih2 = ih * ih;
-                const double ih3 = ih2 * ih;
-
-                auto fill_c = [&](const double* z, double* a0_d, float* a0_f,
-                                  float* a1f, float* a2f, float* a3f) {
-                    const double y0 = z[s0], y1 = z[s1], y2 = z[s2], y3 = z[s3];
-                    const double k0 = -y0 / 6.0 + 0.5 * y1 - 0.5 * y2 + y3 / 6.0;
-                    const double k2 =  0.5 * y0 - y1 + 0.5 * y2;
-                    const double k1 = -y0 / 3.0 - 0.5 * y1 + y2 - y3 / 6.0;
-                    if (a0_d) a0_d[s_off + idx] = y1;
-                    if (a0_f) a0_f[s_off + idx] = static_cast<float>(y1);
-                    a1f[s_off + idx] = static_cast<float>(k1 * ih);
-                    a2f[s_off + idx] = static_cast<float>(k2 * ih2);
-                    a3f[s_off + idx] = static_cast<float>(k0 * ih3);
-                };
-                fill_c(rv_adj, use_hybrid ? h_rv_a0.data() : nullptr, use_fp32 ? h_rv_a0_f.data() : nullptr,
-                       h_rv_a1_f.data(), h_rv_a2_f.data(), h_rv_a3_f.data());
-                fill_c(sn_roq, use_hybrid ? h_roq_a0.data() : nullptr, use_fp32 ? h_roq_a0_f.data() : nullptr,
-                       h_roq_a1_f.data(), h_roq_a2_f.data(), h_roq_a3_f.data());
-            }
-        }
-    }
-
-    const size_t sz_sp_d = align256(static_cast<size_t>(n_species) * 441 * sizeof(double));
-    const size_t sz_sp_f = align256(static_cast<size_t>(n_species) * 441 * sizeof(float));
-    const size_t sz_meta = align256(static_cast<size_t>(n_species) * sizeof(SpMolpotMeta));
-    const size_t sz_sp_all = sz_meta + (
-        use_fp64 ? (5 * sz_sp_d)
-                 : (use_hybrid ? (6 * sz_sp_d + 6 * sz_sp_f) : (2 * sz_sp_d + 10 * sz_sp_f)));
-    if (sz_sp_all + 4096 >= budget) return -1;
+    MolpotHostTables tables;
+    build_molpot_host_tables(eff_prec, n_species, n_centers, nnbr_total,
+                             sp_rad, sp_rv, sp_ro, sp_snlo_rv, sp_snlo_roq, tables);
+    if (tables.sz_sp_all + 4096 >= budget) return -1;
 
     auto batch_arena_bytes = [&](int bc, int bnbr) -> size_t {
-        size_t cur = sz_sp_all;
-        cur += align256(static_cast<size_t>(bc) * sizeof(int));              // center_sp
-        cur += align256(static_cast<size_t>(bc) * sizeof(int));              // center_imax
-        cur += align256(static_cast<size_t>(bc) * sizeof(double));           // center_tail_slope
-        cur += align256(static_cast<size_t>(bc + 1) * sizeof(int));          // center_nbr_off
-        cur += align256(static_cast<size_t>(bc) * sizeof(int));              // center_z1_end
+        size_t cur = tables.sz_sp_all;
+        cur += align256(static_cast<size_t>(bc) * sizeof(int));
+        cur += align256(static_cast<size_t>(bc) * sizeof(int));
+        cur += align256(static_cast<size_t>(bc) * sizeof(double));
+        cur += align256(static_cast<size_t>(bc + 1) * sizeof(int));
+        cur += align256(static_cast<size_t>(bc) * sizeof(int));
         const size_t n_alloc = static_cast<size_t>(bnbr > 0 ? bnbr : 1);
-        cur += align256(n_alloc * sizeof(int));                              // nbr_sp
-        cur += align256(n_alloc * sizeof(double));                           // nbr_dist
-        cur += align256(n_alloc * sizeof(int));                              // nbr_mult
-        cur += 2 * align256(static_cast<size_t>(bc) * 441 * sizeof(double)); // outputs
+        cur += align256(n_alloc * sizeof(int));
+        cur += align256(n_alloc * sizeof(double));
+        cur += align256(n_alloc * sizeof(int));
+        cur += 2 * align256(static_cast<size_t>(bc) * 441 * sizeof(double));
         return cur;
     };
 
@@ -3519,57 +4761,19 @@ int phagen_gpu_molpot(
     char* d_arena = sess.ensure_device_arena(total_arena, budget);
     if (!d_arena) return -1;
 
+    cudaStream_t stream = sess.stream;
     size_t cur = 0;
-    SpMolpotMeta* d_meta = nullptr;
-    double *d_sp_rad = nullptr, *d_sp_rv = nullptr, *d_sp_ro = nullptr;
-    double *d_sp_snlo_rv = nullptr, *d_sp_snlo_roq = nullptr;
-    double *d_sp_xref = nullptr, *d_sp_rv_a0 = nullptr, *d_sp_roq_a0 = nullptr;
-    float *d_sp_rad_f = nullptr, *d_sp_xref_f = nullptr, *d_sp_rv_a0_f = nullptr, *d_sp_roq_a0_f = nullptr;
-    float *d_sp_rv_a1_f = nullptr, *d_sp_rv_a2_f = nullptr, *d_sp_rv_a3_f = nullptr;
-    float *d_sp_roq_a1_f = nullptr, *d_sp_roq_a2_f = nullptr, *d_sp_roq_a3_f = nullptr;
+    MolpotDevicePtrs dp;
+    if (!place_and_upload_molpot_tables(d_arena, cur, n_species, sp_rad, sp_rv, sp_ro, sp_snlo_rv, sp_snlo_roq, tables, stream, dp)) {
+        return -1;
+    }
+
     int *d_center_sp = nullptr, *d_center_imax = nullptr;
     double* d_center_tail = nullptr;
     int *d_center_off = nullptr, *d_center_z1_end = nullptr;
     int *d_nbr_sp = nullptr, *d_nbr_mult = nullptr;
     double* d_nbr_dist = nullptr;
     double *d_out_zpalph = nullptr, *d_out_rototl = nullptr;
-
-    const size_t raw_sp_bytes_d = static_cast<size_t>(n_species) * 441 * sizeof(double);
-    const size_t raw_sp_bytes_f = static_cast<size_t>(n_species) * 441 * sizeof(float);
-    place_ptr(d_arena, cur, d_meta, static_cast<size_t>(n_species) * sizeof(SpMolpotMeta));
-    if (use_fp64) {
-        place_ptr(d_arena, cur, d_sp_rad, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_rv, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_ro, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_snlo_rv, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_snlo_roq, raw_sp_bytes_d);
-    } else if (use_hybrid) {
-        place_ptr(d_arena, cur, d_sp_rad, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_rv, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_ro, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_xref, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_rv_a0, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_roq_a0, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_rv_a1_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_rv_a2_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_rv_a3_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_roq_a1_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_roq_a2_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_roq_a3_f, raw_sp_bytes_f);
-    } else {
-        place_ptr(d_arena, cur, d_sp_rv, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_ro, raw_sp_bytes_d);
-        place_ptr(d_arena, cur, d_sp_rad_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_xref_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_rv_a0_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_rv_a1_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_rv_a2_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_rv_a3_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_roq_a0_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_roq_a1_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_roq_a2_f, raw_sp_bytes_f);
-        place_ptr(d_arena, cur, d_sp_roq_a3_f, raw_sp_bytes_f);
-    }
     place_ptr(d_arena, cur, d_center_sp, static_cast<size_t>(max_bc) * sizeof(int));
     place_ptr(d_arena, cur, d_center_imax, static_cast<size_t>(max_bc) * sizeof(int));
     place_ptr(d_arena, cur, d_center_tail, static_cast<size_t>(max_bc) * sizeof(double));
@@ -3582,54 +4786,9 @@ int phagen_gpu_molpot(
     place_ptr(d_arena, cur, d_out_zpalph, static_cast<size_t>(max_bc) * 441 * sizeof(double));
     place_ptr(d_arena, cur, d_out_rototl, static_cast<size_t>(max_bc) * 441 * sizeof(double));
 
-    cudaStream_t stream = sess.stream;
-    if (!check_cuda(cudaMemcpyAsync(d_meta, h_meta.data(), static_cast<size_t>(n_species) * sizeof(SpMolpotMeta), cudaMemcpyHostToDevice, stream), "cpy meta")) {
-        return -1;
-    }
-    if (use_fp64) {
-        if (!check_cuda(cudaMemcpyAsync(d_sp_rad, sp_rad, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rad") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv, sp_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rv") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_ro, sp_ro, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_ro") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_snlo_rv, sp_snlo_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_snlo_rv") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_snlo_roq, sp_snlo_roq, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_snlo_roq")) {
-            return -1;
-        }
-    } else if (use_hybrid) {
-        if (!check_cuda(cudaMemcpyAsync(d_sp_rad, sp_rad, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rad") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv, sp_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rv") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_ro, sp_ro, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_ro") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_xref, h_xref.data(), raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy xref") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a0, h_rv_a0.data(), raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy rv_a0") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a0, h_roq_a0.data(), raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy roq_a0") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a1_f, h_rv_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a1f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a2_f, h_rv_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a2f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a3_f, h_rv_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a3f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a1_f, h_roq_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a1f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a2_f, h_roq_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a2f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a3_f, h_roq_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a3f")) {
-            return -1;
-        }
-    } else {
-        if (!check_cuda(cudaMemcpyAsync(d_sp_rv, sp_rv, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_rv") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_ro, sp_ro, raw_sp_bytes_d, cudaMemcpyHostToDevice, stream), "cpy sp_ro") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rad_f, h_rad_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy sp_rad_f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_xref_f, h_xref_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy xref_f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a0_f, h_rv_a0_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a0f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a1_f, h_rv_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a1f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a2_f, h_rv_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a2f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_rv_a3_f, h_rv_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy rv_a3f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a0_f, h_roq_a0_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a0f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a1_f, h_roq_a1_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a1f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a2_f, h_roq_a2_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a2f") ||
-            !check_cuda(cudaMemcpyAsync(d_sp_roq_a3_f, h_roq_a3_f.data(), raw_sp_bytes_f, cudaMemcpyHostToDevice, stream), "cpy roq_a3f")) {
-            return -1;
-        }
-    }
-
     int block_threads = ((max_imax + 31) & ~31);
     if (block_threads < 64) block_threads = 64;
     if (block_threads > 448) block_threads = 448;
-    // Allow 1-pass up to 441 if block_threads >= max_imax, else 2-pass at 256
     if (block_threads < max_imax) block_threads = 256;
 
     std::vector<int> h_off(max_bc + 1);
@@ -3658,74 +4817,11 @@ int phagen_gpu_molpot(
             }
         }
 
-        if (use_fp64) {
-            const int s_tile_cap = std::min(n_species, 2);
-            const size_t smem_bytes =
-                (static_cast<size_t>(s_tile_cap) * 3 * 441 + 441 + kMolpotNbrTile + 442) * sizeof(double) +
-                static_cast<size_t>(kMolpotNbrTile) * 3 * sizeof(int);
-            if (smem_bytes > 48000) {
-                if (!check_cuda(cudaFuncSetAttribute(kernel_molpot_fp64, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_bytes)), "molpot_fp64 smem")) {
-                    return -1;
-                }
-            }
-            kernel_molpot_fp64<<<bc, block_threads, smem_bytes, stream>>>(
-                n_species, d_meta, d_sp_rad, d_sp_rv, d_sp_ro, d_sp_snlo_rv, d_sp_snlo_roq,
-                bc, d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
-                d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl);
-            if (!check_cuda(cudaGetLastError(), "kernel_molpot_fp64")) return -1;
-        } else if (use_hybrid) {
-            const int s_tile_cap = (n_species == 1) ? 1 : 2;
-            const size_t smem_bytes =
-                (static_cast<size_t>(s_tile_cap) * 4 * 441 + 441 + 2 * kMolpotNbrTile + 442) * sizeof(double) +
-                static_cast<size_t>(s_tile_cap) * 6 * 441 * sizeof(float) +
-                static_cast<size_t>(kMolpotNbrTile) * 2 * sizeof(int);
-            if (smem_bytes > 48000) {
-                if (!check_cuda(cudaFuncSetAttribute(kernel_molpot_hybrid, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_bytes)), "molpot_hybrid smem")) {
-                    return -1;
-                }
-            }
-            int splits = 1;
-            if (bc < 64 && bnbr >= 256) {
-                splits = std::min(8, std::max(1, 64 / bc));
-                const int init_blk = (bc * 441 + 255) / 256;
-                kernel_molpot_init_out<<<init_blk, 256, 0, stream>>>(
-                    bc, d_center_sp, d_center_imax, d_sp_rv, d_sp_ro, d_out_zpalph, d_out_rototl);
-                if (!check_cuda(cudaGetLastError(), "kernel_molpot_init_out")) return -1;
-            }
-            kernel_molpot_hybrid<<<bc * splits, block_threads, smem_bytes, stream>>>(
-                n_species, d_meta, d_sp_rad, d_sp_xref, d_sp_rv_a0, d_sp_roq_a0,
-                d_sp_rv_a1_f, d_sp_rv_a2_f, d_sp_rv_a3_f,
-                d_sp_roq_a1_f, d_sp_roq_a2_f, d_sp_roq_a3_f,
-                d_sp_rv, d_sp_ro,
-                bc, splits, d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
-                d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl);
-            if (!check_cuda(cudaGetLastError(), "kernel_molpot_hybrid")) return -1;
-        } else {
-            const int s_tile_cap = (n_species == 1) ? 1 : 2;
-            const size_t smem_bytes =
-                (static_cast<size_t>(s_tile_cap) * 10 * 441 + 441 + 2 * kMolpotNbrTile + 442) * sizeof(float) +
-                static_cast<size_t>(kMolpotNbrTile) * 2 * sizeof(int);
-            if (smem_bytes > 48000) {
-                if (!check_cuda(cudaFuncSetAttribute(kernel_molpot_fp32, cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(smem_bytes)), "molpot_fp32 smem")) {
-                    return -1;
-                }
-            }
-            int splits = 1;
-            if (bc < 64 && bnbr >= 256) {
-                splits = std::min(8, std::max(1, 64 / bc));
-                const int init_blk = (bc * 441 + 255) / 256;
-                kernel_molpot_init_out<<<init_blk, 256, 0, stream>>>(
-                    bc, d_center_sp, d_center_imax, d_sp_rv, d_sp_ro, d_out_zpalph, d_out_rototl);
-                if (!check_cuda(cudaGetLastError(), "kernel_molpot_init_out")) return -1;
-            }
-            kernel_molpot_fp32<<<bc * splits, block_threads, smem_bytes, stream>>>(
-                n_species, d_meta, d_sp_rad_f, d_sp_xref_f,
-                d_sp_rv_a0_f, d_sp_rv_a1_f, d_sp_rv_a2_f, d_sp_rv_a3_f,
-                d_sp_roq_a0_f, d_sp_roq_a1_f, d_sp_roq_a2_f, d_sp_roq_a3_f,
-                d_sp_rv, d_sp_ro,
-                bc, splits, d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
-                d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl);
-            if (!check_cuda(cudaGetLastError(), "kernel_molpot_fp32")) return -1;
+        if (!launch_molpot_batch(
+                tables, dp, n_species, bc, bnbr, block_threads,
+                d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
+                d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl, stream)) {
+            return -1;
         }
 
         const size_t out_bytes = static_cast<size_t>(bc) * 441 * sizeof(double);
@@ -3736,6 +4832,409 @@ int phagen_gpu_molpot(
     }
 
     if (!check_cuda(cudaStreamSynchronize(stream), "molpot sync")) return -1;
+    return 0;
+}
+
+int phagen_gpu_molpot_grid(
+    int n_species,
+    const double* sp_rad,
+    const double* sp_rv,
+    const double* sp_ro,
+    const double* sp_snlo_rv,
+    const double* sp_snlo_roq,
+    const double* sp_r_z1_cut,
+    const double* sp_rad437,
+    const double* sp_rad439,
+    const double* sp_crv,
+    int n_atoms,
+    const double* gx,
+    const double* gy,
+    const double* gz,
+    const int* gsp,
+    const int* gorig,
+    const double* gcrv,
+    int n_cells,
+    const PhagenGridCell* cells,
+    int n_macro,
+    const PhagenGridMacroCell* macro_cells,
+    int n_macro_children,
+    const int* macro_child_ids,
+    double cl_minx,
+    double cl_maxx,
+    double cl_miny,
+    double cl_maxy,
+    double cl_minz,
+    double cl_maxz,
+    int n_envs,
+    const int* env_rep,
+    const int* env_sp,
+    const int* env_imax,
+    const double* env_pos_x,
+    const double* env_pos_y,
+    const double* env_pos_z,
+    const double* env_rlim,
+    const double* env_rmax_a,
+    double* out_zpalph,
+    double* out_rototl,
+    size_t vram_limit_bytes,
+    int precision_mode,
+    double* out_csr_ms) {
+    if (n_envs == 0) {
+        if (out_csr_ms) *out_csr_ms = 0.0;
+        return 0;
+    }
+    const int eff_prec = resolve_precision_mode(precision_mode);
+    if (eff_prec < 0) return -1;
+    if (n_species <= 0 || n_atoms <= 0 || n_envs < 0 ||
+        !sp_rad || !sp_rv || !sp_ro || !sp_snlo_rv || !sp_snlo_roq ||
+        !sp_r_z1_cut || !sp_rad437 || !sp_rad439 || !sp_crv ||
+        !gx || !gy || !gz || !gsp || !gorig || !gcrv ||
+        !cells || !macro_cells || !macro_child_ids ||
+        !env_rep || !env_sp || !env_imax ||
+        !env_pos_x || !env_pos_y || !env_pos_z || !env_rlim || !env_rmax_a ||
+        !out_zpalph || !out_rototl) {
+        return -1;
+    }
+
+    int max_imax = 1;
+    for (int e = 0; e < n_envs; ++e) {
+        if (env_sp[e] < 0 || env_sp[e] >= n_species) return -1;
+        if (env_imax[e] < 1 || env_imax[e] > 441) return -1;
+        if (env_imax[e] > max_imax) max_imax = env_imax[e];
+    }
+
+    double max_z1_cut = 0.0;
+    double min_rad437 = sp_rad437[0];
+    for (int s = 0; s < n_species; ++s) {
+        if (sp_r_z1_cut[s] > max_z1_cut) max_z1_cut = sp_r_z1_cut[s];
+        if (sp_rad437[s] < min_rad437) min_rad437 = sp_rad437[s];
+    }
+
+    const double origin_x = 0.5 * (cl_minx + cl_maxx);
+    const double origin_y = 0.5 * (cl_miny + cl_maxy);
+    const double origin_z = 0.5 * (cl_minz + cl_maxz);
+    const double half_span = 0.5 * std::max({cl_maxx - cl_minx, cl_maxy - cl_miny, cl_maxz - cl_minz, 1.0});
+    const double eps_axis = 2.0e-6 * half_span + 1.0e-5;
+    const float pad_f = static_cast<float>(4.0 * eps_axis);
+
+    std::vector<float> h_fx(n_atoms), h_fy(n_atoms), h_fz(n_atoms);
+    for (int i = 0; i < n_atoms; ++i) {
+        h_fx[i] = static_cast<float>(gx[i] - origin_x);
+        h_fy[i] = static_cast<float>(gy[i] - origin_y);
+        h_fz[i] = static_cast<float>(gz[i] - origin_z);
+    }
+
+    GpuSession& sess = gpu_session();
+    std::lock_guard<std::mutex> lk(sess.mtx);
+    if (!sess.ensure_stream()) return -1;
+    size_t budget = 0;
+    if (!sess.query_budget(vram_limit_bytes, budget)) return -1;
+    sess.device_ok = true;
+    cudaStream_t stream = sess.stream;
+
+    // Static grid + global env input footprint
+    const size_t sz_grid =
+        align256(static_cast<size_t>(n_species) * sizeof(double)) * 4 +
+        align256(static_cast<size_t>(n_atoms) * sizeof(double)) * 4 +
+        align256(static_cast<size_t>(n_atoms) * sizeof(float)) * 3 +
+        align256(static_cast<size_t>(n_atoms) * sizeof(int)) * 2 +
+        align256(static_cast<size_t>(std::max(1, n_cells)) * sizeof(PhagenGridCell)) +
+        align256(static_cast<size_t>(std::max(1, n_macro)) * sizeof(PhagenGridMacroCell)) +
+        align256(static_cast<size_t>(std::max(1, n_macro_children)) * sizeof(int)) +
+        align256(static_cast<size_t>(n_envs) * sizeof(int)) +
+        align256(static_cast<size_t>(n_envs) * sizeof(double)) * 5;
+
+    const size_t sz_p1_out =
+        align256(static_cast<size_t>(n_envs) * sizeof(int)) * 2 +
+        align256(static_cast<size_t>(n_envs) * sizeof(double));
+
+    const auto t_csr_start = std::chrono::steady_clock::now();
+
+    const size_t p1_need = sz_grid + sz_p1_out;
+    if (p1_need > budget) return -1;
+    char* d_arena = sess.ensure_device_arena(p1_need, budget);
+    if (!d_arena) return -1;
+
+    auto upload_grid_prefix = [&](char* arena, size_t& cur_p,
+                                  double*& d_sp_z1, double*& d_sp_r437, double*& d_sp_r439, double*& d_sp_crv,
+                                  double*& d_gx, double*& d_gy, double*& d_gz, double*& d_gcrv,
+                                  float*& d_fx, float*& d_fy, float*& d_fz,
+                                  int*& d_gsp, int*& d_gorig,
+                                  PhagenGridCell*& d_cells, PhagenGridMacroCell*& d_macro, int*& d_child_ids,
+                                  int*& d_erep, double*& d_epx, double*& d_epy, double*& d_epz,
+                                  double*& d_erlim, double*& d_ermax, bool do_upload) -> bool {
+        place_ptr(arena, cur_p, d_sp_z1, static_cast<size_t>(n_species) * sizeof(double));
+        place_ptr(arena, cur_p, d_sp_r437, static_cast<size_t>(n_species) * sizeof(double));
+        place_ptr(arena, cur_p, d_sp_r439, static_cast<size_t>(n_species) * sizeof(double));
+        place_ptr(arena, cur_p, d_sp_crv, static_cast<size_t>(n_species) * sizeof(double));
+        place_ptr(arena, cur_p, d_gx, static_cast<size_t>(n_atoms) * sizeof(double));
+        place_ptr(arena, cur_p, d_gy, static_cast<size_t>(n_atoms) * sizeof(double));
+        place_ptr(arena, cur_p, d_gz, static_cast<size_t>(n_atoms) * sizeof(double));
+        place_ptr(arena, cur_p, d_gcrv, static_cast<size_t>(n_atoms) * sizeof(double));
+        place_ptr(arena, cur_p, d_fx, static_cast<size_t>(n_atoms) * sizeof(float));
+        place_ptr(arena, cur_p, d_fy, static_cast<size_t>(n_atoms) * sizeof(float));
+        place_ptr(arena, cur_p, d_fz, static_cast<size_t>(n_atoms) * sizeof(float));
+        place_ptr(arena, cur_p, d_gsp, static_cast<size_t>(n_atoms) * sizeof(int));
+        place_ptr(arena, cur_p, d_gorig, static_cast<size_t>(n_atoms) * sizeof(int));
+        place_ptr(arena, cur_p, d_cells, static_cast<size_t>(std::max(1, n_cells)) * sizeof(PhagenGridCell));
+        place_ptr(arena, cur_p, d_macro, static_cast<size_t>(std::max(1, n_macro)) * sizeof(PhagenGridMacroCell));
+        place_ptr(arena, cur_p, d_child_ids, static_cast<size_t>(std::max(1, n_macro_children)) * sizeof(int));
+        place_ptr(arena, cur_p, d_erep, static_cast<size_t>(n_envs) * sizeof(int));
+        place_ptr(arena, cur_p, d_epx, static_cast<size_t>(n_envs) * sizeof(double));
+        place_ptr(arena, cur_p, d_epy, static_cast<size_t>(n_envs) * sizeof(double));
+        place_ptr(arena, cur_p, d_epz, static_cast<size_t>(n_envs) * sizeof(double));
+        place_ptr(arena, cur_p, d_erlim, static_cast<size_t>(n_envs) * sizeof(double));
+        place_ptr(arena, cur_p, d_ermax, static_cast<size_t>(n_envs) * sizeof(double));
+        if (!do_upload) return true;
+        if (!check_cuda(cudaMemcpyAsync(d_sp_z1, sp_r_z1_cut, static_cast<size_t>(n_species) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy z1") ||
+            !check_cuda(cudaMemcpyAsync(d_sp_r437, sp_rad437, static_cast<size_t>(n_species) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy 437") ||
+            !check_cuda(cudaMemcpyAsync(d_sp_r439, sp_rad439, static_cast<size_t>(n_species) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy 439") ||
+            !check_cuda(cudaMemcpyAsync(d_sp_crv, sp_crv, static_cast<size_t>(n_species) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy crv") ||
+            !check_cuda(cudaMemcpyAsync(d_gx, gx, static_cast<size_t>(n_atoms) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy gx") ||
+            !check_cuda(cudaMemcpyAsync(d_gy, gy, static_cast<size_t>(n_atoms) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy gy") ||
+            !check_cuda(cudaMemcpyAsync(d_gz, gz, static_cast<size_t>(n_atoms) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy gz") ||
+            !check_cuda(cudaMemcpyAsync(d_gcrv, gcrv, static_cast<size_t>(n_atoms) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy gcrv") ||
+            !check_cuda(cudaMemcpyAsync(d_fx, h_fx.data(), static_cast<size_t>(n_atoms) * sizeof(float), cudaMemcpyHostToDevice, stream), "g cpy fx") ||
+            !check_cuda(cudaMemcpyAsync(d_fy, h_fy.data(), static_cast<size_t>(n_atoms) * sizeof(float), cudaMemcpyHostToDevice, stream), "g cpy fy") ||
+            !check_cuda(cudaMemcpyAsync(d_fz, h_fz.data(), static_cast<size_t>(n_atoms) * sizeof(float), cudaMemcpyHostToDevice, stream), "g cpy fz") ||
+            !check_cuda(cudaMemcpyAsync(d_gsp, gsp, static_cast<size_t>(n_atoms) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy gsp") ||
+            !check_cuda(cudaMemcpyAsync(d_gorig, gorig, static_cast<size_t>(n_atoms) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy gorig") ||
+            (n_cells > 0 && !check_cuda(cudaMemcpyAsync(d_cells, cells, static_cast<size_t>(n_cells) * sizeof(PhagenGridCell), cudaMemcpyHostToDevice, stream), "g cpy cells")) ||
+            (n_macro > 0 && !check_cuda(cudaMemcpyAsync(d_macro, macro_cells, static_cast<size_t>(n_macro) * sizeof(PhagenGridMacroCell), cudaMemcpyHostToDevice, stream), "g cpy macro")) ||
+            (n_macro_children > 0 && !check_cuda(cudaMemcpyAsync(d_child_ids, macro_child_ids, static_cast<size_t>(n_macro_children) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy cids")) ||
+            !check_cuda(cudaMemcpyAsync(d_erep, env_rep, static_cast<size_t>(n_envs) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy erep") ||
+            !check_cuda(cudaMemcpyAsync(d_epx, env_pos_x, static_cast<size_t>(n_envs) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy epx") ||
+            !check_cuda(cudaMemcpyAsync(d_epy, env_pos_y, static_cast<size_t>(n_envs) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy epy") ||
+            !check_cuda(cudaMemcpyAsync(d_epz, env_pos_z, static_cast<size_t>(n_envs) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy epz") ||
+            !check_cuda(cudaMemcpyAsync(d_erlim, env_rlim, static_cast<size_t>(n_envs) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy erlim") ||
+            !check_cuda(cudaMemcpyAsync(d_ermax, env_rmax_a, static_cast<size_t>(n_envs) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy ermax")) {
+            return false;
+        }
+        return true;
+    };
+
+    double *d_sp_z1 = nullptr, *d_sp_r437 = nullptr, *d_sp_r439 = nullptr, *d_sp_crv = nullptr;
+    double *d_gx = nullptr, *d_gy = nullptr, *d_gz = nullptr, *d_gcrv = nullptr;
+    float *d_fx = nullptr, *d_fy = nullptr, *d_fz = nullptr;
+    int *d_gsp = nullptr, *d_gorig = nullptr;
+    PhagenGridCell* d_cells = nullptr;
+    PhagenGridMacroCell* d_macro = nullptr;
+    int* d_child_ids = nullptr;
+    int* d_erep = nullptr;
+    double *d_epx = nullptr, *d_epy = nullptr, *d_epz = nullptr, *d_erlim = nullptr, *d_ermax = nullptr;
+
+    size_t cur_p1 = 0;
+    if (!upload_grid_prefix(d_arena, cur_p1, d_sp_z1, d_sp_r437, d_sp_r439, d_sp_crv,
+                            d_gx, d_gy, d_gz, d_gcrv, d_fx, d_fy, d_fz, d_gsp, d_gorig,
+                            d_cells, d_macro, d_child_ids, d_erep, d_epx, d_epy, d_epz, d_erlim, d_ermax, true)) {
+        return -1;
+    }
+
+    int *d_z1_cnt = nullptr, *d_z3_cnt = nullptr;
+    double* d_p1_tail = nullptr;
+    place_ptr(d_arena, cur_p1, d_z1_cnt, static_cast<size_t>(n_envs) * sizeof(int));
+    place_ptr(d_arena, cur_p1, d_z3_cnt, static_cast<size_t>(n_envs) * sizeof(int));
+    place_ptr(d_arena, cur_p1, d_p1_tail, static_cast<size_t>(n_envs) * sizeof(double));
+
+    const int p1_blocks = (n_envs + kCsrWarpsPerBlock - 1) / kCsrWarpsPerBlock;
+    kernel_csr_count_tail<<<p1_blocks, kCsrThreadsPerBlock, 0, stream>>>(
+        n_envs, max_z1_cut, min_rad437,
+        cl_minx, cl_maxx, cl_miny, cl_maxy, cl_minz, cl_maxz,
+        origin_x, origin_y, origin_z, pad_f,
+        d_sp_z1, d_sp_r437, d_sp_r439, d_sp_crv,
+        d_gx, d_gy, d_gz, d_fx, d_fy, d_fz, d_gsp, d_gorig, d_gcrv,
+        d_cells, n_macro, d_macro, d_child_ids,
+        d_erep, d_epx, d_epy, d_epz, d_erlim, d_ermax,
+        d_z1_cnt, d_z3_cnt, d_p1_tail);
+    if (!check_cuda(cudaGetLastError(), "kernel_csr_count_tail")) return -1;
+
+    std::vector<int> h_z1_cnt(n_envs), h_z3_cnt(n_envs);
+    std::vector<double> h_tail(n_envs);
+    if (!check_cuda(cudaMemcpyAsync(h_z1_cnt.data(), d_z1_cnt, static_cast<size_t>(n_envs) * sizeof(int), cudaMemcpyDeviceToHost, stream), "d2h z1_cnt") ||
+        !check_cuda(cudaMemcpyAsync(h_z3_cnt.data(), d_z3_cnt, static_cast<size_t>(n_envs) * sizeof(int), cudaMemcpyDeviceToHost, stream), "d2h z3_cnt") ||
+        !check_cuda(cudaMemcpyAsync(h_tail.data(), d_p1_tail, static_cast<size_t>(n_envs) * sizeof(double), cudaMemcpyDeviceToHost, stream), "d2h tail") ||
+        !check_cuda(cudaStreamSynchronize(stream), "p1 csr sync")) {
+        return -1;
+    }
+
+    int64_t nnbr_total_64 = 0;
+    for (int e = 0; e < n_envs; ++e) {
+        nnbr_total_64 += h_z1_cnt[e] + h_z3_cnt[e];
+    }
+    const int nnbr_clamped = (nnbr_total_64 > static_cast<int64_t>(std::numeric_limits<int>::max()))
+        ? std::numeric_limits<int>::max()
+        : static_cast<int>(nnbr_total_64);
+
+    MolpotHostTables tables;
+    build_molpot_host_tables(eff_prec, n_species, n_envs, nnbr_clamped,
+                             sp_rad, sp_rv, sp_ro, sp_snlo_rv, sp_snlo_roq, tables);
+
+    auto chunk_arena_bytes = [&](int bc, int bnbr) -> size_t {
+        size_t cur = sz_grid + tables.sz_sp_all;
+        cur += align256(static_cast<size_t>(bc) * sizeof(int));
+        cur += align256(static_cast<size_t>(bc) * sizeof(int));
+        cur += align256(static_cast<size_t>(bc) * sizeof(double));
+        cur += align256(static_cast<size_t>(bc + 1) * sizeof(int));
+        cur += align256(static_cast<size_t>(bc) * sizeof(int));
+        const size_t n_alloc = static_cast<size_t>(bnbr > 0 ? bnbr : 1);
+        cur += align256(n_alloc * sizeof(int));
+        cur += align256(n_alloc * sizeof(double));
+        cur += align256(n_alloc * sizeof(int));
+        cur += 2 * align256(static_cast<size_t>(bc) * 441 * sizeof(double));
+        return cur;
+    };
+
+    struct ChunkRange { int c0, c1, bnbr; };
+    std::vector<ChunkRange> chunks;
+    int max_bc = 0, max_bnbr = 0;
+    {
+        int c0 = 0;
+        while (c0 < n_envs) {
+            int c1 = c0;
+            int64_t bn = 0;
+            while (c1 < n_envs) {
+                const int64_t add_n = static_cast<int64_t>(h_z1_cnt[c1]) + h_z3_cnt[c1];
+                if (bn + add_n > 16000000LL && c1 > c0) break;
+                const int next_bc = (c1 + 1) - c0;
+                const int next_bn = static_cast<int>(bn + add_n);
+                if (chunk_arena_bytes(next_bc, next_bn) > budget) break;
+                bn += add_n;
+                ++c1;
+            }
+            if (c1 == c0) return -1;
+            const int bni = static_cast<int>(bn);
+            chunks.push_back({c0, c1, bni});
+            max_bc = std::max(max_bc, c1 - c0);
+            max_bnbr = std::max(max_bnbr, bni);
+            c0 = c1;
+        }
+    }
+
+    const auto t_csr_p1_done = std::chrono::steady_clock::now();
+    double csr_ms_acc = std::chrono::duration<double, std::milli>(t_csr_p1_done - t_csr_start).count();
+
+    const size_t total_arena = chunk_arena_bytes(max_bc, max_bnbr);
+    char* const prev_arena = d_arena;
+    d_arena = sess.ensure_device_arena(total_arena, budget);
+    if (!d_arena) return -1;
+    const bool need_reupload_grid = (d_arena != prev_arena);
+
+    size_t cur = 0;
+    if (!upload_grid_prefix(d_arena, cur, d_sp_z1, d_sp_r437, d_sp_r439, d_sp_crv,
+                            d_gx, d_gy, d_gz, d_gcrv, d_fx, d_fy, d_fz, d_gsp, d_gorig,
+                            d_cells, d_macro, d_child_ids, d_erep, d_epx, d_epy, d_epz, d_erlim, d_ermax,
+                            need_reupload_grid)) {
+        return -1;
+    }
+
+    MolpotDevicePtrs dp;
+    if (!place_and_upload_molpot_tables(d_arena, cur, n_species, sp_rad, sp_rv, sp_ro, sp_snlo_rv, sp_snlo_roq, tables, stream, dp)) {
+        return -1;
+    }
+
+    int *d_center_sp = nullptr, *d_center_imax = nullptr;
+    double* d_center_tail = nullptr;
+    int *d_center_off = nullptr, *d_center_z1_end = nullptr;
+    int *d_nbr_sp = nullptr, *d_nbr_mult = nullptr;
+    double* d_nbr_dist = nullptr;
+    double *d_out_zpalph = nullptr, *d_out_rototl = nullptr;
+    place_ptr(d_arena, cur, d_center_sp, static_cast<size_t>(max_bc) * sizeof(int));
+    place_ptr(d_arena, cur, d_center_imax, static_cast<size_t>(max_bc) * sizeof(int));
+    place_ptr(d_arena, cur, d_center_tail, static_cast<size_t>(max_bc) * sizeof(double));
+    place_ptr(d_arena, cur, d_center_off, static_cast<size_t>(max_bc + 1) * sizeof(int));
+    place_ptr(d_arena, cur, d_center_z1_end, static_cast<size_t>(max_bc) * sizeof(int));
+    const size_t max_n_alloc = static_cast<size_t>(max_bnbr > 0 ? max_bnbr : 1);
+    place_ptr(d_arena, cur, d_nbr_sp, max_n_alloc * sizeof(int));
+    place_ptr(d_arena, cur, d_nbr_dist, max_n_alloc * sizeof(double));
+    place_ptr(d_arena, cur, d_nbr_mult, max_n_alloc * sizeof(int));
+    place_ptr(d_arena, cur, d_out_zpalph, static_cast<size_t>(max_bc) * 441 * sizeof(double));
+    place_ptr(d_arena, cur, d_out_rototl, static_cast<size_t>(max_bc) * 441 * sizeof(double));
+
+    int block_threads = ((max_imax + 31) & ~31);
+    if (block_threads < 64) block_threads = 64;
+    if (block_threads > 448) block_threads = 448;
+    if (block_threads < max_imax) block_threads = 256;
+
+    std::vector<int> h_off(max_bc + 1);
+    std::vector<int> h_z1(max_bc);
+
+    cudaEvent_t ev_p2_beg = nullptr, ev_p2_end = nullptr;
+    const bool time_p2 = (out_csr_ms != nullptr);
+    if (time_p2) {
+        cudaEventCreate(&ev_p2_beg);
+        cudaEventCreate(&ev_p2_end);
+    }
+
+    for (const ChunkRange& ch : chunks) {
+        const int bc = ch.c1 - ch.c0;
+        int acc_n = 0;
+        for (int i = 0; i < bc; ++i) {
+            const int e = ch.c0 + i;
+            h_off[i] = acc_n;
+            acc_n += h_z1_cnt[e];
+            h_z1[i] = acc_n;
+            acc_n += h_z3_cnt[e];
+        }
+        h_off[bc] = acc_n;
+
+        if (!check_cuda(cudaMemcpyAsync(d_center_sp, env_sp + ch.c0, static_cast<size_t>(bc) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy c_sp") ||
+            !check_cuda(cudaMemcpyAsync(d_center_imax, env_imax + ch.c0, static_cast<size_t>(bc) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy c_imax") ||
+            !check_cuda(cudaMemcpyAsync(d_center_tail, h_tail.data() + ch.c0, static_cast<size_t>(bc) * sizeof(double), cudaMemcpyHostToDevice, stream), "g cpy c_tail") ||
+            !check_cuda(cudaMemcpyAsync(d_center_off, h_off.data(), static_cast<size_t>(bc + 1) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy c_off") ||
+            !check_cuda(cudaMemcpyAsync(d_center_z1_end, h_z1.data(), static_cast<size_t>(bc) * sizeof(int), cudaMemcpyHostToDevice, stream), "g cpy c_z1")) {
+            if (time_p2) { cudaEventDestroy(ev_p2_beg); cudaEventDestroy(ev_p2_end); }
+            return -1;
+        }
+
+        if (ch.bnbr > 0) {
+            const int p2_blocks = (bc + kCsrWarpsPerBlock - 1) / kCsrWarpsPerBlock;
+            if (time_p2) cudaEventRecord(ev_p2_beg, stream);
+            kernel_csr_fill<<<p2_blocks, kCsrThreadsPerBlock, 0, stream>>>(
+                ch.c0, bc, max_z1_cut, min_rad437,
+                cl_minx, cl_maxx, cl_miny, cl_maxy, cl_minz, cl_maxz,
+                origin_x, origin_y, origin_z, pad_f,
+                d_sp_z1, d_sp_r437, d_sp_r439, d_sp_crv,
+                d_gx, d_gy, d_gz, d_fx, d_fy, d_fz, d_gsp, d_gorig, d_gcrv,
+                d_cells, n_macro, d_macro, d_child_ids,
+                d_erep, d_epx, d_epy, d_epz, d_erlim, d_ermax,
+                d_center_off, d_center_z1_end,
+                d_nbr_sp, d_nbr_dist, d_nbr_mult);
+            if (time_p2) cudaEventRecord(ev_p2_end, stream);
+            if (!check_cuda(cudaGetLastError(), "kernel_csr_fill")) {
+                if (time_p2) { cudaEventDestroy(ev_p2_beg); cudaEventDestroy(ev_p2_end); }
+                return -1;
+            }
+        }
+
+        if (!launch_molpot_batch(
+                tables, dp, n_species, bc, ch.bnbr, block_threads,
+                d_center_sp, d_center_imax, d_center_tail, d_center_off, d_center_z1_end,
+                d_nbr_sp, d_nbr_dist, d_nbr_mult, d_out_zpalph, d_out_rototl, stream)) {
+            if (time_p2) { cudaEventDestroy(ev_p2_beg); cudaEventDestroy(ev_p2_end); }
+            return -1;
+        }
+
+        if (time_p2 && ch.bnbr > 0) {
+            cudaEventSynchronize(ev_p2_end);
+            float p2_ms = 0.0f;
+            cudaEventElapsedTime(&p2_ms, ev_p2_beg, ev_p2_end);
+            csr_ms_acc += static_cast<double>(p2_ms);
+        }
+
+        const size_t out_bytes = static_cast<size_t>(bc) * 441 * sizeof(double);
+        if (!check_cuda(cudaMemcpyAsync(out_zpalph + static_cast<size_t>(ch.c0) * 441, d_out_zpalph, out_bytes, cudaMemcpyDeviceToHost, stream), "g cpy zpalph") ||
+            !check_cuda(cudaMemcpyAsync(out_rototl + static_cast<size_t>(ch.c0) * 441, d_out_rototl, out_bytes, cudaMemcpyDeviceToHost, stream), "g cpy rototl")) {
+            if (time_p2) { cudaEventDestroy(ev_p2_beg); cudaEventDestroy(ev_p2_end); }
+            return -1;
+        }
+    }
+
+    if (time_p2) {
+        cudaEventDestroy(ev_p2_beg);
+        cudaEventDestroy(ev_p2_end);
+        *out_csr_ms = csr_ms_acc;
+    }
+    if (!check_cuda(cudaStreamSynchronize(stream), "molpot_grid sync")) return -1;
     return 0;
 }
 
@@ -4149,10 +5648,20 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
 
     const double a_hl = std::pow(4.0 / (9.0 * kPi), kOtVxc);
     const double sqr3 = static_cast<double>(std::sqrt(3.0f));
+    const bool has_fast_fp64 = (phagen_gpu_has_fast_fp64() == 1);
+    const bool use_vxc_compact = (phagen_vxc_compact_enabled() != 0);
     const bool use_fp64_vxc = (eff_prec == PHAGEN_PRECISION_DOUBLE) ||
                               (eff_prec == PHAGEN_PRECISION_MIXED && static_cast<size_t>(n_energies) * n_envs <= 16);
     const bool use_fp32_pipe = (eff_prec == PHAGEN_PRECISION_SINGLE);
     const bool fast_div = (eff_prec != PHAGEN_PRECISION_DOUBLE);
+    const bool use_vxc_cheb = (irho != 0) && (nedhlp == 0) &&
+                              (phagen_vxc_cheb_should_use(n_envs) != 0) &&
+                              ((eff_prec != PHAGEN_PRECISION_SINGLE) ||
+                               (use_vxc_compact && static_cast<size_t>(n_energies) * n_envs >= 1500));
+    const double cheb_umin = std::log(kVxcChebRsMin);
+    const double cheb_umax = std::log(kVxcChebRsMax);
+    const double cheb_h = (cheb_umax - cheb_umin) / static_cast<double>(kVxcChebPanels);
+    const double cheb_inv_h = 1.0 / cheb_h;
 
     // Compute interstitial ev_re and ek_complex on host
     std::vector<double> h_eken(n_energies), h_e_safe(n_energies);
@@ -4214,13 +5723,24 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
         if (irho != 0) {
             cur += align256(static_cast<size_t>(bne) * n_species * 441 * sizeof(double)) * 2; // ref_re, ref_im
         }
-        if (!use_fp64_vxc && irho != 0) {
+        if (use_vxc_cheb) {
+            cur += align256(static_cast<size_t>(bne) * kVxcChebPanels * kVxcChebNodes * sizeof(double));
+            cur += align256(static_cast<size_t>(bne) * kVxcChebPanels * sizeof(unsigned char));
+            cur += align256(static_cast<size_t>(bne) * kVxcChebMaxRefine * kVxcChebSub * kVxcChebNodes * sizeof(double));
+            cur += align256(static_cast<size_t>(bne) * kVxcChebMaxRefine * kVxcChebSub * sizeof(unsigned char));
+        }
+        constexpr size_t kVxcHostOffloadCap = 65536;
+        const bool alloc_compact = (irho != 0) && (!use_fp64_vxc || (use_vxc_cheb && use_vxc_compact));
+        if (alloc_compact) {
             const size_t max_pts = static_cast<size_t>(bne) * n_envs * 441;
             const size_t n_bins = static_cast<size_t>(bne) * 256;
             cur += align256(n_bins * sizeof(int)) * 2;
             cur += align256((n_bins + 1) * sizeof(int));
             cur += align256(sizeof(int));
             cur += align256(max_pts * sizeof(int)) * (use_fp32_pipe ? 1 : 2);
+            if (!has_fast_fp64 && !use_fp32_pipe && use_vxc_compact) {
+                cur += align256(std::min(max_pts, kVxcHostOffloadCap) * sizeof(double2));
+            }
         }
         cur += align256(static_cast<size_t>(bne) * n_envs * 442 * sizeof(double2));      // ztmp_batch
         const size_t elem_sz = use_fp32_pipe ? sizeof(float2) : sizeof(double2);
@@ -4260,6 +5780,9 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
     double2 *d_out_p = nullptr, *d_out_a = nullptr;
     int *d_bin_counts = nullptr, *d_bin_offsets = nullptr, *d_bin_cursor = nullptr;
     int *d_fp64_count = nullptr, *d_miss_tasks = nullptr, *d_fp64_tasks = nullptr;
+    double2 *d_miss_vals = nullptr;
+    double *d_cheb_c = nullptr, *d_cheb_fc = nullptr;
+    unsigned char *d_cheb_ok = nullptr, *d_cheb_fok = nullptr;
 
     place_ptr(d_arena, cur, d_sp_rad, static_cast<size_t>(n_species) * 441 * sizeof(double));
     place_ptr(d_arena, cur, d_sp_ref_env, static_cast<size_t>(n_species) * sizeof(int));
@@ -4286,7 +5809,15 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
         place_ptr(d_arena, cur, d_ref_re, static_cast<size_t>(batch_ne) * n_species * 441 * sizeof(double));
         place_ptr(d_arena, cur, d_ref_im, static_cast<size_t>(batch_ne) * n_species * 441 * sizeof(double));
     }
-    if (!use_fp64_vxc && irho != 0) {
+    if (use_vxc_cheb) {
+        place_ptr(d_arena, cur, d_cheb_c, static_cast<size_t>(batch_ne) * kVxcChebPanels * kVxcChebNodes * sizeof(double));
+        place_ptr(d_arena, cur, d_cheb_ok, static_cast<size_t>(batch_ne) * kVxcChebPanels * sizeof(unsigned char));
+        place_ptr(d_arena, cur, d_cheb_fc, static_cast<size_t>(batch_ne) * kVxcChebMaxRefine * kVxcChebSub * kVxcChebNodes * sizeof(double));
+        place_ptr(d_arena, cur, d_cheb_fok, static_cast<size_t>(batch_ne) * kVxcChebMaxRefine * kVxcChebSub * sizeof(unsigned char));
+    }
+    constexpr size_t kVxcHostOffloadCap = 65536;
+    const bool alloc_compact = (irho != 0) && (!use_fp64_vxc || (use_vxc_cheb && use_vxc_compact));
+    if (alloc_compact) {
         const size_t max_pts = static_cast<size_t>(batch_ne) * n_envs * 441;
         const size_t n_bins = static_cast<size_t>(batch_ne) * 256;
         place_ptr(d_arena, cur, d_bin_counts, n_bins * sizeof(int));
@@ -4296,6 +5827,9 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
         place_ptr(d_arena, cur, d_miss_tasks, max_pts * sizeof(int));
         if (!use_fp32_pipe) {
             place_ptr(d_arena, cur, d_fp64_tasks, max_pts * sizeof(int));
+        }
+        if (!has_fast_fp64 && !use_fp32_pipe && use_vxc_compact) {
+            place_ptr(d_arena, cur, d_miss_vals, std::min(max_pts, kVxcHostOffloadCap) * sizeof(double2));
         }
     }
     place_ptr(d_arena, cur, d_ztmp, static_cast<size_t>(batch_ne) * n_envs * 442 * sizeof(double2));
@@ -4370,6 +5904,8 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
     }
 
     std::vector<double> h_ref_re, h_ref_im;
+    std::vector<double> h_cheb_c, h_cheb_fc;
+    std::vector<unsigned char> h_cheb_ok, h_cheb_fok;
 
     // 2. Energy-batched vxc -> vrel -> continuum
     for (int ie0 = 0; ie0 < n_energies; ie0 += batch_ne) {
@@ -4381,6 +5917,30 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
         }
 
         if (prof_gpu) { cudaStreamSynchronize(stream); tp0 = pnow(); }
+        if (use_vxc_cheb) {
+            const size_t c_elems = static_cast<size_t>(bne) * kVxcChebPanels * kVxcChebNodes;
+            const size_t ok_elems = static_cast<size_t>(bne) * kVxcChebPanels;
+            const size_t fc_elems = static_cast<size_t>(bne) * kVxcChebMaxRefine * kVxcChebSub * kVxcChebNodes;
+            const size_t fok_elems = static_cast<size_t>(bne) * kVxcChebMaxRefine * kVxcChebSub;
+            h_cheb_c.resize(c_elems);
+            h_cheb_ok.resize(ok_elems);
+            h_cheb_fc.resize(fc_elems);
+            h_cheb_fok.assign(fok_elems, 0);
+            for (int sb = 0; sb < bne; ++sb) {
+                phagen_build_hl_cheb_table(
+                    kVxcChebRsMin, kVxcChebRsMax, h_eken[ie0 + sb], a_hl,
+                    h_cheb_c.data() + static_cast<size_t>(sb) * kVxcChebPanels * kVxcChebNodes,
+                    h_cheb_ok.data() + static_cast<size_t>(sb) * kVxcChebPanels,
+                    h_cheb_fc.data() + static_cast<size_t>(sb) * kVxcChebMaxRefine * kVxcChebSub * kVxcChebNodes,
+                    h_cheb_fok.data() + static_cast<size_t>(sb) * kVxcChebMaxRefine * kVxcChebSub);
+            }
+            if (!check_cuda(cudaMemcpyAsync(d_cheb_c, h_cheb_c.data(), c_elems * sizeof(double), cudaMemcpyHostToDevice, stream), "cpy cheb_c") ||
+                !check_cuda(cudaMemcpyAsync(d_cheb_ok, h_cheb_ok.data(), ok_elems * sizeof(unsigned char), cudaMemcpyHostToDevice, stream), "cpy cheb_ok") ||
+                !check_cuda(cudaMemcpyAsync(d_cheb_fc, h_cheb_fc.data(), fc_elems * sizeof(double), cudaMemcpyHostToDevice, stream), "cpy cheb_fc") ||
+                !check_cuda(cudaMemcpyAsync(d_cheb_fok, h_cheb_fok.data(), fok_elems * sizeof(unsigned char), cudaMemcpyHostToDevice, stream), "cpy cheb_fok")) {
+                return -1;
+            }
+        }
         if (irho != 0) {
             if (!use_fp32_pipe && bne * n_species <= 4) {
                 // Avoid GPU 1:64 FP64 stall on ref_vxc (<= 1,764 points, < 1 ms in single-thread host C++)
@@ -4418,23 +5978,28 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
             }
         }
 
-        const bool use_direct_vxc = (irho == 0) || use_fp64_vxc ||
-                                    (use_fp32_pipe && static_cast<size_t>(bne) * n_envs <= 64);
+        const bool use_direct_vxc = (irho == 0) ||
+                                    (use_fp64_vxc && (!use_vxc_cheb || !use_vxc_compact)) ||
+                                    (use_fp32_pipe && !use_vxc_cheb && static_cast<size_t>(bne) * n_envs <= 64);
         if (use_direct_vxc) {
             const int direct_prec = use_fp64_vxc ? PHAGEN_PRECISION_DOUBLE : eff_prec;
             kernel_vxc<<<bne * n_envs, 256, 0, stream>>>(
                 bne, n_envs, n_species, d_env_sp, d_env_z, d_env_km, d_sp_ref_env,
                 d_sp_rad, d_vcoul, d_rsv, d_ref_re, d_ref_im, d_eken,
+                d_cheb_c, d_cheb_ok, d_cheb_fc, d_cheb_fok, cheb_umin, cheb_umax, cheb_inv_h,
                 irho, imvhl, nedhlp, gamma_val, direct_prec, a_hl, sqr3, d_ztmp);
             if (!check_cuda(cudaGetLastError(), "kernel_vxc")) return -1;
         } else {
+            const int collect_prec = use_fp64_vxc ? PHAGEN_PRECISION_DOUBLE : eff_prec;
             const int n_bins = bne * 256;
             if (!check_cuda(cudaMemsetAsync(d_bin_counts, 0, static_cast<size_t>(n_bins) * sizeof(int), stream), "zero bin_counts")) {
                 return -1;
             }
             kernel_vxc_collect_count<<<bne * n_envs, 256, 0, stream>>>(
                 bne, n_envs, n_species, d_env_sp, d_env_z, d_env_km, d_sp_ref_env,
-                d_sp_rad, d_vcoul, d_rsv, d_ref_re, d_ref_im, imvhl, gamma_val,
+                d_sp_rad, d_vcoul, d_rsv, d_ref_re, d_ref_im, d_eken,
+                d_cheb_c, d_cheb_ok, d_cheb_fc, d_cheb_fok, cheb_umin, cheb_umax, cheb_inv_h,
+                imvhl, gamma_val, collect_prec, a_hl, sqr3,
                 d_ztmp, d_bin_counts);
             if (!check_cuda(cudaGetLastError(), "kernel_vxc_collect_count")) return -1;
 
@@ -4450,32 +6015,74 @@ int phagen_gpu_vxc_llmesh_vrel_continuum(
             if (h_total_misses > 0) {
                 kernel_vxc_scatter<<<bne * n_envs, 256, 0, stream>>>(
                     bne, n_envs, n_species, d_env_sp, d_env_km, d_sp_ref_env,
-                    d_rsv, d_bin_cursor, d_miss_tasks);
+                    d_rsv, d_cheb_ok, d_cheb_fok, cheb_umin, cheb_umax, cheb_inv_h, d_bin_cursor, d_miss_tasks);
                 if (!check_cuda(cudaGetLastError(), "kernel_vxc_scatter")) return -1;
 
-                const int eval_blk = (h_total_misses + 63) / 64;
-                if (use_fp32_pipe) {
-                    kernel_vxc_eval_fp32<false><<<eval_blk, 64, 0, stream>>>(
-                        h_total_misses, n_envs, d_miss_tasks, d_env_sp, d_sp_rad, d_vcoul, d_rsv, d_eken,
-                        imvhl, nedhlp, gamma_val, a_hl, d_ztmp, d_fp64_count, d_fp64_tasks);
-                    if (!check_cuda(cudaGetLastError(), "kernel_vxc_eval_fp32_unguarded")) return -1;
-                } else {
-                    kernel_vxc_eval_fp32<true><<<eval_blk, 64, 0, stream>>>(
-                        h_total_misses, n_envs, d_miss_tasks, d_env_sp, d_sp_rad, d_vcoul, d_rsv, d_eken,
-                        imvhl, nedhlp, gamma_val, a_hl, d_ztmp, d_fp64_count, d_fp64_tasks);
-                    if (!check_cuda(cudaGetLastError(), "kernel_vxc_eval_fp32")) return -1;
-
-                    int h_fp64_cnt = 0;
-                    if (!check_cuda(cudaMemcpyAsync(&h_fp64_cnt, d_fp64_count, sizeof(int), cudaMemcpyDeviceToHost, stream), "cpy fp64_cnt") ||
-                        !check_cuda(cudaStreamSynchronize(stream), "sync fp64_cnt")) {
-                        return -1;
+                auto run_host_fp64_offload = [&](int cnt, const int* d_tasks_ptr) -> bool {
+                    const int chunk_cap = static_cast<int>(kVxcHostOffloadCap);
+                    const int buf_len = std::min(cnt, chunk_cap);
+                    std::vector<int> h_tasks(buf_len);
+                    std::vector<double> h_vals(static_cast<size_t>(buf_len) * 2);
+                    for (int off = 0; off < cnt; off += chunk_cap) {
+                        const int cur = std::min(chunk_cap, cnt - off);
+                        if (!check_cuda(cudaMemcpyAsync(h_tasks.data(), d_tasks_ptr + off, static_cast<size_t>(cur) * sizeof(int), cudaMemcpyDeviceToHost, stream), "cpy miss_tasks") ||
+                            !check_cuda(cudaStreamSynchronize(stream), "sync miss_tasks")) {
+                            return false;
+                        }
+                        phagen_host_eval_vxc_misses(
+                            cur, n_envs, h_tasks.data(), env_sp, sp_rad, vcoul_env, rs_vxc_env,
+                            h_eken.data() + ie0, imvhl, nedhlp, gamma_val, a_hl, sqr3, h_vals.data());
+                        if (!check_cuda(cudaMemcpyAsync(d_miss_vals, h_vals.data(), static_cast<size_t>(cur) * sizeof(double2), cudaMemcpyHostToDevice, stream), "cpy miss_vals")) {
+                            return false;
+                        }
+                        const int sblk = (cur + 255) / 256;
+                        kernel_vxc_scatter_vals<<<sblk, 256, 0, stream>>>(cur, d_tasks_ptr + off, d_miss_vals, d_ztmp);
+                        if (!check_cuda(cudaGetLastError(), "kernel_vxc_scatter_vals")) return false;
                     }
-                    if (h_fp64_cnt > 0) {
-                        const int f64_blk = (h_fp64_cnt + 63) / 64;
+                    return true;
+                };
+
+                if (use_fp64_vxc) {
+                    if (!has_fast_fp64 && use_vxc_compact && d_miss_vals &&
+                        h_total_misses >= 256) {
+                        if (!run_host_fp64_offload(h_total_misses, d_miss_tasks)) return -1;
+                    } else {
+                        const int f64_blk = (h_total_misses + 63) / 64;
                         kernel_vxc_eval_fp64<<<f64_blk, 64, 0, stream>>>(
-                            h_fp64_cnt, n_envs, d_fp64_tasks, d_env_sp, d_sp_rad, d_vcoul, d_rsv, d_eken,
+                            h_total_misses, n_envs, d_miss_tasks, d_env_sp, d_sp_rad, d_vcoul, d_rsv, d_eken,
                             imvhl, nedhlp, gamma_val, a_hl, sqr3, d_ztmp);
-                        if (!check_cuda(cudaGetLastError(), "kernel_vxc_eval_fp64")) return -1;
+                        if (!check_cuda(cudaGetLastError(), "kernel_vxc_eval_fp64_direct")) return -1;
+                    }
+                } else {
+                    const int eval_blk = (h_total_misses + 63) / 64;
+                    if (use_fp32_pipe) {
+                        kernel_vxc_eval_fp32<false><<<eval_blk, 64, 0, stream>>>(
+                            h_total_misses, n_envs, d_miss_tasks, d_env_sp, d_sp_rad, d_vcoul, d_rsv, d_eken,
+                            imvhl, nedhlp, gamma_val, a_hl, d_ztmp, d_fp64_count, d_fp64_tasks);
+                        if (!check_cuda(cudaGetLastError(), "kernel_vxc_eval_fp32_unguarded")) return -1;
+                    } else {
+                        kernel_vxc_eval_fp32<true><<<eval_blk, 64, 0, stream>>>(
+                            h_total_misses, n_envs, d_miss_tasks, d_env_sp, d_sp_rad, d_vcoul, d_rsv, d_eken,
+                            imvhl, nedhlp, gamma_val, a_hl, d_ztmp, d_fp64_count, d_fp64_tasks);
+                        if (!check_cuda(cudaGetLastError(), "kernel_vxc_eval_fp32")) return -1;
+
+                        int h_fp64_cnt = 0;
+                        if (!check_cuda(cudaMemcpyAsync(&h_fp64_cnt, d_fp64_count, sizeof(int), cudaMemcpyDeviceToHost, stream), "cpy fp64_cnt") ||
+                            !check_cuda(cudaStreamSynchronize(stream), "sync fp64_cnt")) {
+                            return -1;
+                        }
+                        if (h_fp64_cnt > 0) {
+                            if (!has_fast_fp64 && use_vxc_compact && d_miss_vals &&
+                                h_fp64_cnt >= 2048) {
+                                if (!run_host_fp64_offload(h_fp64_cnt, d_fp64_tasks)) return -1;
+                            } else {
+                                const int f64_blk = (h_fp64_cnt + 63) / 64;
+                                kernel_vxc_eval_fp64<<<f64_blk, 64, 0, stream>>>(
+                                    h_fp64_cnt, n_envs, d_fp64_tasks, d_env_sp, d_sp_rad, d_vcoul, d_rsv, d_eken,
+                                    imvhl, nedhlp, gamma_val, a_hl, sqr3, d_ztmp);
+                                if (!check_cuda(cudaGetLastError(), "kernel_vxc_eval_fp64")) return -1;
+                            }
+                        }
                     }
                 }
             }

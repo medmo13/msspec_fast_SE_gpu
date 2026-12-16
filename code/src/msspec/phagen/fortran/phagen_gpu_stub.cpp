@@ -47,6 +47,53 @@ int phagen_gpu_molpot(
     return -1;
 }
 
+int phagen_gpu_molpot_grid(
+    int /*n_species*/,
+    const double * /*sp_rad*/,
+    const double * /*sp_rv*/,
+    const double * /*sp_ro*/,
+    const double * /*sp_snlo_rv*/,
+    const double * /*sp_snlo_roq*/,
+    const double * /*sp_r_z1_cut*/,
+    const double * /*sp_rad437*/,
+    const double * /*sp_rad439*/,
+    const double * /*sp_crv*/,
+    int /*n_atoms*/,
+    const double * /*gx*/,
+    const double * /*gy*/,
+    const double * /*gz*/,
+    const int * /*gsp*/,
+    const int * /*gorig*/,
+    const double * /*gcrv*/,
+    int /*n_cells*/,
+    const PhagenGridCell * /*cells*/,
+    int /*n_macro*/,
+    const PhagenGridMacroCell * /*macro_cells*/,
+    int /*n_macro_children*/,
+    const int * /*macro_child_ids*/,
+    double /*cl_minx*/,
+    double /*cl_maxx*/,
+    double /*cl_miny*/,
+    double /*cl_maxy*/,
+    double /*cl_minz*/,
+    double /*cl_maxz*/,
+    int /*n_envs*/,
+    const int * /*env_rep*/,
+    const int * /*env_sp*/,
+    const int * /*env_imax*/,
+    const double * /*env_pos_x*/,
+    const double * /*env_pos_y*/,
+    const double * /*env_pos_z*/,
+    const double * /*env_rlim*/,
+    const double * /*env_rmax_a*/,
+    double * /*out_zpalph*/,
+    double * /*out_rototl*/,
+    size_t /*vram_limit_bytes*/,
+    int /*precision_mode*/,
+    double * /*out_csr_ms*/) {
+    return -1;
+}
+
 int phagen_gpu_continuum(
     int /*rel_mode*/,
     int /*n_energies*/,
