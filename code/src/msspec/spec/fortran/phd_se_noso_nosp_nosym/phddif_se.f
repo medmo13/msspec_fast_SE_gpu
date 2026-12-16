@@ -104,6 +104,10 @@ C
       COMPLEX, ALLOCATABLE :: YLME_DIR(:,:),SL0_DIR(:,:),SLJ_DIR(:,:)
       COMPLEX, ALLOCATABLE :: YLM_ALL(:,:),YLM_FLAT(:),SLJ_ACC(:)
       COMPLEX YVAL,SL0V,SLJV,SLJD_C,ATTM_C
+      LOGICAL, ALLOCATABLE :: PLAN_HIT(:,:)
+      LOGICAL VAL_DESC
+      INTEGER K_HS,M_HS,I_LO,I_HI,I_MID,JEM_I,IEM_T,JNT_E,NB_E,JN_E
+      REAL Z_AT,SMALL_EM
       INTERFACE
         INTEGER(C_INT) FUNCTION EDGEDP_GPU_IS_BUILT()
      &    BIND(C,NAME='edgedp_gpu_is_built')
@@ -284,6 +288,47 @@ C
 C
 C   Loop over the planes
 C
+      VAL_DESC=.TRUE.
+      DO K_HS=1,NPLAN-1
+        IF(VAL(K_HS).LT.VAL(K_HS+1)) THEN
+          VAL_DESC=.FALSE.
+          EXIT
+        ENDIF
+      ENDDO
+      IF(VAL_DESC.AND.(NPLAN.GT.64).AND.(NEMET.GT.0)) THEN
+        ALLOCATE(PLAN_HIT(NPLAN,NEMET))
+        PLAN_HIT=.FALSE.
+        SMALL_EM=0.0001
+        DO JEM_I=1,NEMET
+          IEM_T=IEMET(JEM_I)
+          JNT_E=0
+          IF(IEM_T.GT.1) THEN
+            DO K_HS=1,IEM_T-1
+              JNT_E=JNT_E+NATYP(K_HS)
+            ENDDO
+          ENDIF
+          NB_E=NATYP(IEM_T)
+          DO K_HS=1,NB_E
+            JN_E=K_HS+JNT_E
+            Z_AT=SYM_AT(3,JN_E)
+            I_LO=1
+            I_HI=NPLAN+1
+ 9101       IF(I_LO.LT.I_HI) THEN
+              I_MID=(I_LO+I_HI)/2
+              IF(VAL(I_MID).GE.(Z_AT+SMALL_EM)) THEN
+                I_LO=I_MID+1
+              ELSE
+                I_HI=I_MID
+              ENDIF
+              GOTO 9101
+            ENDIF
+            DO M_HS=I_LO,NPLAN
+              IF(VAL(M_HS).LE.(Z_AT-SMALL_EM)) EXIT
+              PLAN_HIT(M_HS,JEM_I)=.TRUE.
+            ENDDO
+          ENDDO
+        ENDDO
+      ENDIF
       DO JPLAN=1,NPLAN
        Z=VAL(JPLAN)
        IF((IPHA.EQ.1).OR.(IPHA.EQ.2)) THEN
@@ -296,9 +341,15 @@ C
 C   Loop over the different absorbers in a given plane
 C
        DO JEMET=1,NEMET
+        IF(ALLOCATED(PLAN_HIT)) THEN
+          IF(.NOT.PLAN_HIT(JPLAN,JEMET)) THEN
+            NTYPEM=IEMET(JEMET)
+            GOTO 4
+          ENDIF
+        ENDIF
         CALL EMETT(JEMET,IEMET,Z,SYM_AT,NATYP,EMET,NTYPEM,JNEM,*4)
         GO TO 2
-   4    IF((ISORT1.EQ.0).AND.(IPRINT.GT.0)) THEN
+   4    IF((ISORT1.EQ.0).AND.(IPRINT.GT.0).AND.(NPLAN.LE.128)) THEN
           IF(I_TEST.NE.2) WRITE(IUO1,51) JPLAN,NTYPEM
         ENDIF
         GO TO 3
@@ -1654,6 +1705,7 @@ C
 C     End of the loop on the planes
 C
       ENDDO
+      IF(ALLOCATED(PLAN_HIT)) DEALLOCATE(PLAN_HIT)
 C
       IF(ABS(I_EXT).GE.1) CLOSE(IUI6)
       IF((ISOM.EQ.0).OR.(JFICH.EQ.NFICHLEC)) WRITE(IOUT,*)

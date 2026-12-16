@@ -26,15 +26,75 @@ C
       USE VIBRAT_MOD
 C
       INTEGER NSUR(NATP_M)
+      INTEGER, ALLOCATABLE :: IDX_Z(:)
+      INTEGER K,M_H,P_H,C_H,IDX_TMP,I_LO,I_HI,I_MID
+      REAL Z_KEY,ZHI_CUT,ZLO_CUT
 C
       DATA SMALL /0.0001/
 C
       ALENGTH=4.
+      ZHI_CUT=SQRT(ALENGTH+SMALL)
 C
 C.................... Checking the z direction ....................
 C
       WRITE(IUO1,11)
       N_SUR=0
+C
+      IF(NAT2.LE.1) THEN
+        DO JTYP=1,N_PROT
+          I_FREE(JTYP)=1
+          N_SUR=N_SUR+1
+          NSUR(N_SUR)=JTYP
+        ENDDO
+        WRITE(IUO1,12) (NSUR(J),J=1,N_SUR)
+        RETURN
+      ENDIF
+C
+C  Sort atom indices by ascending Z via O(N log N) heapsort
+C
+      ALLOCATE(IDX_Z(NAT2))
+      DO K=1,NAT2
+        IDX_Z(K)=K
+      ENDDO
+C
+      DO K=NAT2/2,1,-1
+        P_H=K
+        IDX_TMP=IDX_Z(P_H)
+        Z_KEY=COORD(3,IDX_TMP)
+   20   CONTINUE
+        C_H=2*P_H
+        IF(C_H.GT.NAT2) GOTO 21
+        IF(C_H.LT.NAT2) THEN
+          IF(COORD(3,IDX_Z(C_H+1)).GT.COORD(3,IDX_Z(C_H))) C_H=C_H+1
+        ENDIF
+        IF(COORD(3,IDX_Z(C_H)).GT.Z_KEY) THEN
+          IDX_Z(P_H)=IDX_Z(C_H)
+          P_H=C_H
+          GOTO 20
+        ENDIF
+   21   CONTINUE
+        IDX_Z(P_H)=IDX_TMP
+      ENDDO
+C
+      DO M_H=NAT2,2,-1
+        IDX_TMP=IDX_Z(M_H)
+        IDX_Z(M_H)=IDX_Z(1)
+        P_H=1
+        Z_KEY=COORD(3,IDX_TMP)
+   22   CONTINUE
+        C_H=2*P_H
+        IF(C_H.GT.M_H-1) GOTO 23
+        IF(C_H.LT.M_H-1) THEN
+          IF(COORD(3,IDX_Z(C_H+1)).GT.COORD(3,IDX_Z(C_H))) C_H=C_H+1
+        ENDIF
+        IF(COORD(3,IDX_Z(C_H)).GT.Z_KEY) THEN
+          IDX_Z(P_H)=IDX_Z(C_H)
+          P_H=C_H
+          GOTO 22
+        ENDIF
+   23   CONTINUE
+        IDX_Z(P_H)=IDX_TMP
+      ENDDO
 C
 C  Loop on the prototypical atoms
 C
@@ -45,22 +105,36 @@ C
         XA=COORD(1,JAT0)
         YA=COORD(2,JAT0)
         ZA=COORD(3,JAT0)
+        ZLO_CUT=ZA+SMALL
 C
-C  Loop on the surrounding atoms
+C  Binary search for first atom with Z >= ZA + SMALL
+C
+        I_LO=1
+        I_HI=NAT2+1
+   30   IF(I_LO.LT.I_HI) THEN
+          I_MID=(I_LO+I_HI)/2
+          IF(COORD(3,IDX_Z(I_MID)).LT.ZLO_CUT) THEN
+            I_LO=I_MID+1
+          ELSE
+            I_HI=I_MID
+          ENDIF
+          GOTO 30
+        ENDIF
+C
+C  Scan only the Z-window (ZA+SMALL, ZA+SQRT(ALENGTH+SMALL))
 C
         I_ACC=0
 C
-        DO JAT=1,NAT2
+        DO K=I_LO,NAT2
 C
-          IF(JAT.EQ.JAT0) GOTO 10
+          JAT=IDX_Z(K)
+          IF(JAT.EQ.JAT0) CYCLE
+C
+          Z=COORD(3,JAT)
+          IF((Z-ZA).GE.ZHI_CUT) EXIT
 C
           X=COORD(1,JAT)
           Y=COORD(2,JAT)
-          Z=COORD(3,JAT)
-C
-C  Considering only atoms with Z > ZA
-C
-          IF(Z.LT.(ZA+SMALL)) GOTO 10
 C
 C  Lateral and vertical distances between the two atoms
 C
@@ -69,13 +143,10 @@ C
 C
           IF(D_VER.LT.(ALENGTH+SMALL)) THEN
             IF(D_LAT.LT.(1.+SMALL)) THEN
-              I_ACC=I_ACC+1
+              I_ACC=1
+              EXIT
             ENDIF
           ENDIF
-C
-          IF(I_ACC.GE.1) GOTO 10
-C
-  10      CONTINUE
 C
         ENDDO
 C
@@ -83,9 +154,11 @@ C
           I_FREE(JTYP)=1
           N_SUR=N_SUR+1
           NSUR(N_SUR)=JTYP
-         ENDIF
+        ENDIF
 C
       ENDDO
+C
+      DEALLOCATE(IDX_Z)
 C
       WRITE(IUO1,12) (NSUR(J),J=1,N_SUR)
 C

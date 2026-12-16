@@ -151,6 +151,12 @@ C
       CHARACTER*30 TUNIT,DUMMY
       CHARACTER*32 QDSTR
       INTEGER QDLEN,QDSTAT
+      INTEGER, ALLOCATABLE :: IDX_Z(:)
+      LOGICAL, ALLOCATABLE :: PLAN_HIT(:,:)
+      LOGICAL VAL_DESC
+      INTEGER K_HS,M_HS,P_HS,C_HS,TMP_HS,I_LO,I_HI,I_MID
+      INTEGER JA1,JA2,JEM_I,IEM_T,JNT_E,NB_E,JN_E
+      REAL Z_KEY,Z_AT,SMALL_EM
 C
       DATA PI,BOHR,SMALL/3.141593,0.529177,0.001/
       DATA INV /0,0/
@@ -665,14 +671,68 @@ C
         CLOSE(IUI4)
 C
         IF(NATCLU.GT.NATCLU_M) GOTO 510
-        DO JA1=1,NATCLU
-          DO JA2=JA1+1,NATCLU
-            D12SQ=(COORD(1,JA1)-COORD(1,JA2))**2+
+        IF(NATCLU.GT.1) THEN
+          ALLOCATE(IDX_Z(NATCLU))
+          DO K_HS=1,NATCLU
+            IDX_Z(K_HS)=K_HS
+          ENDDO
+          DO K_HS=NATCLU/2,1,-1
+            P_HS=K_HS
+            TMP_HS=IDX_Z(P_HS)
+            Z_KEY=COORD(3,TMP_HS)
+ 9001       CONTINUE
+            C_HS=2*P_HS
+            IF(C_HS.GT.NATCLU) GOTO 9002
+            IF(C_HS.LT.NATCLU) THEN
+              IF(COORD(3,IDX_Z(C_HS+1)).GT.COORD(3,IDX_Z(C_HS))) THEN
+                C_HS=C_HS+1
+              ENDIF
+            ENDIF
+            IF(COORD(3,IDX_Z(C_HS)).GT.Z_KEY) THEN
+              IDX_Z(P_HS)=IDX_Z(C_HS)
+              P_HS=C_HS
+              GOTO 9001
+            ENDIF
+ 9002       CONTINUE
+            IDX_Z(P_HS)=TMP_HS
+          ENDDO
+          DO M_HS=NATCLU,2,-1
+            TMP_HS=IDX_Z(M_HS)
+            IDX_Z(M_HS)=IDX_Z(1)
+            P_HS=1
+            Z_KEY=COORD(3,TMP_HS)
+ 9003       CONTINUE
+            C_HS=2*P_HS
+            IF(C_HS.GT.M_HS-1) GOTO 9004
+            IF(C_HS.LT.M_HS-1) THEN
+              IF(COORD(3,IDX_Z(C_HS+1)).GT.COORD(3,IDX_Z(C_HS))) THEN
+                C_HS=C_HS+1
+              ENDIF
+            ENDIF
+            IF(COORD(3,IDX_Z(C_HS)).GT.Z_KEY) THEN
+              IDX_Z(P_HS)=IDX_Z(C_HS)
+              P_HS=C_HS
+              GOTO 9003
+            ENDIF
+ 9004       CONTINUE
+            IDX_Z(P_HS)=TMP_HS
+          ENDDO
+          DO K_HS=1,NATCLU-1
+            JA1=IDX_Z(K_HS)
+            DO M_HS=K_HS+1,NATCLU
+              JA2=IDX_Z(M_HS)
+              IF((COORD(3,JA2)-COORD(3,JA1)).GE.1.E-3) EXIT
+              D12SQ=(COORD(1,JA1)-COORD(1,JA2))**2+
      &(COORD(2,JA1)-COORD(2,JA2))**2+
      &(COORD(3,JA1)-COORD(3,JA2))**2
-            IF(D12SQ.LT.1.E-6) GOTO 895
+              IF(D12SQ.LT.1.E-6) THEN
+                DEALLOCATE(IDX_Z)
+                GOTO 895
+              ENDIF
+            ENDDO
           ENDDO
-        ENDDO
+          DEALLOCATE(IDX_Z)
+        ENDIF
 C
         D_UP=VALZ_MAX-VALZ(1)
         D_DO=VALZ(1)-VALZ_MIN
@@ -723,26 +783,59 @@ C
           CALL ORDRE(NBZ,VALZ,NPLAN,VAL)
           WRITE(IUO1,50) NPLAN
           DO K=1,NPLAN
-            WRITE(IUO1,29) K,VAL(K)
+            IF(NPLAN.LE.128) WRITE(IUO1,29) K,VAL(K)
             X_MAX(K)=0.
             X_MIN(K)=0.
             Y_MAX(K)=0.
             Y_MIN(K)=0.
           ENDDO
         ENDIF
-        DO JAT=1,NATCLU
-          X=COORD(1,JAT)
-          Y=COORD(2,JAT)
-          Z=COORD(3,JAT)
-          DO JPLAN=1,NPLAN
-            IF(ABS(Z-VAL(JPLAN)).LT.SMALL) THEN
+        VAL_DESC=.TRUE.
+        DO K=1,NPLAN-1
+          IF(VAL(K).LT.VAL(K+1)) THEN
+            VAL_DESC=.FALSE.
+            EXIT
+          ENDIF
+        ENDDO
+        IF(VAL_DESC.AND.(NPLAN.GT.16)) THEN
+          DO JAT=1,NATCLU
+            X=COORD(1,JAT)
+            Y=COORD(2,JAT)
+            Z=COORD(3,JAT)
+            I_LO=1
+            I_HI=NPLAN+1
+ 9005       IF(I_LO.LT.I_HI) THEN
+              I_MID=(I_LO+I_HI)/2
+              IF(VAL(I_MID).GE.(Z+SMALL)) THEN
+                I_LO=I_MID+1
+              ELSE
+                I_HI=I_MID
+              ENDIF
+              GOTO 9005
+            ENDIF
+            DO JPLAN=I_LO,NPLAN
+              IF(VAL(JPLAN).LE.(Z-SMALL)) EXIT
               X_MAX(JPLAN)=MAX(X,X_MAX(JPLAN))
               X_MIN(JPLAN)=MIN(X,X_MIN(JPLAN))
               Y_MAX(JPLAN)=MAX(Y,Y_MAX(JPLAN))
               Y_MIN(JPLAN)=MIN(Y,Y_MIN(JPLAN))
-            ENDIF
+            ENDDO
           ENDDO
-        ENDDO
+        ELSE
+          DO JAT=1,NATCLU
+            X=COORD(1,JAT)
+            Y=COORD(2,JAT)
+            Z=COORD(3,JAT)
+            DO JPLAN=1,NPLAN
+              IF(ABS(Z-VAL(JPLAN)).LT.SMALL) THEN
+                X_MAX(JPLAN)=MAX(X,X_MAX(JPLAN))
+                X_MIN(JPLAN)=MIN(X,X_MIN(JPLAN))
+                Y_MAX(JPLAN)=MAX(Y,Y_MAX(JPLAN))
+                Y_MIN(JPLAN)=MIN(Y,Y_MIN(JPLAN))
+              ENDIF
+            ENDDO
+          ENDDO
+        ENDIF
       ENDIF
 C
 C  Instead of the symmetrization of the cluster (this version only)
@@ -864,27 +957,77 @@ C
       IF((IREL.EQ.0).OR.(IBAS.EQ.0)) THEN
         CALL ORDRE(NBZ,VALZ,NPLAN,VAL)
         IF(I_AT.EQ.0) WRITE(IUO1,50) NPLAN
-        DO K=1,NPLAN
-          IF(I_AT.EQ.0) WRITE(IUO1,29) K,VAL(K)
-        ENDDO
+        IF((I_AT.EQ.0).AND.(NPLAN.LE.128)) THEN
+          DO K=1,NPLAN
+            WRITE(IUO1,29) K,VAL(K)
+          ENDDO
+        ENDIF
       ENDIF
 C
       IF(I_AT.EQ.0) WRITE(IUO1,30)
       IF((IPRINT.GT.0).AND.(I_AT.EQ.0)) THEN
          WRITE(IUO1,31) (IEMET(J),J=1,NEMET)
       ENDIF
+      VAL_DESC=.TRUE.
+      DO K_HS=1,NPLAN-1
+        IF(VAL(K_HS).LT.VAL(K_HS+1)) THEN
+          VAL_DESC=.FALSE.
+          EXIT
+        ENDIF
+      ENDDO
+      IF(VAL_DESC.AND.(NPLAN.GT.64).AND.(NEMET.GT.0)) THEN
+        ALLOCATE(PLAN_HIT(NPLAN,NEMET))
+        PLAN_HIT=.FALSE.
+        SMALL_EM=0.0001
+        DO JEM_I=1,NEMET
+          IEM_T=IEMET(JEM_I)
+          JNT_E=0
+          IF(IEM_T.GT.1) THEN
+            DO K_HS=1,IEM_T-1
+              JNT_E=JNT_E+NATYP(K_HS)
+            ENDDO
+          ENDIF
+          NB_E=NATYP(IEM_T)
+          DO K_HS=1,NB_E
+            JN_E=K_HS+JNT_E
+            Z_AT=COORD(3,JN_E)
+            I_LO=1
+            I_HI=NPLAN+1
+ 9006       IF(I_LO.LT.I_HI) THEN
+              I_MID=(I_LO+I_HI)/2
+              IF(VAL(I_MID).GE.(Z_AT+SMALL_EM)) THEN
+                I_LO=I_MID+1
+              ELSE
+                I_HI=I_MID
+              ENDIF
+              GOTO 9006
+            ENDIF
+            DO M_HS=I_LO,NPLAN
+              IF(VAL(M_HS).LE.(Z_AT-SMALL_EM)) EXIT
+              PLAN_HIT(M_HS,JEM_I)=.TRUE.
+            ENDDO
+          ENDDO
+        ENDDO
+      ENDIF
       ZEM=1.E+20
       DO L=1,NPLAN
         Z=VAL(L)
         DO JEMED=1,NEMET
+          IF(ALLOCATED(PLAN_HIT)) THEN
+            IF(.NOT.PLAN_HIT(L,JEMED)) THEN
+              NTEM=IEMET(JEMED)
+              GOTO 93
+            ENDIF
+          ENDIF
           CALL EMETT(JEMED,IEMET,Z,COORD,NATYP,EMET,NTEM,JNEM,*93)
           IF(I_AT.EQ.0) WRITE(IUO1,34) L,NTEM,EMET(1),EMET(2),EMET(3)
           IF((IPHA.EQ.1).OR.(IPHA.EQ.2)) ZEM=EMET(3)
           GO TO 33
-  93      IF(I_AT.EQ.0) WRITE(IUO1,94) L,NTEM
+  93      IF((I_AT.EQ.0).AND.(NPLAN.LE.128)) WRITE(IUO1,94) L,NTEM
   33      CONTINUE
         ENDDO
       ENDDO
+      IF(ALLOCATED(PLAN_HIT)) DEALLOCATE(PLAN_HIT)
 C
 C..........  Loop on the electrons involved in the  ..........
 C..........  spectroscopy :  N_EL = 1 for PHD, XAS  ..........

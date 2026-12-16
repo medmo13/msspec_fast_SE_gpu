@@ -24,6 +24,9 @@ C
 C
       REAL TAB(NDIM_M,4)
       REAL ECIN(NE_M),DTHETA(NTH_M),DPHI(NPH_M)
+      LOGICAL, ALLOCATABLE :: HAS_PLAN(:)
+      LOGICAL HAVE_PEEK,EOF_PEEK
+      CHARACTER*256 LINE_PK
 C
 C
       DATA JVOL,JTOT/0,-1/
@@ -89,6 +92,11 @@ C
 C
         NTT=NPLAN*NDP
         IF(NTT.GT.NDIM_M) GOTO 5
+        ALLOCATE(HAS_PLAN(NPLAN))
+        HAS_PLAN=.FALSE.
+        HAVE_PEEK=.FALSE.
+        EOF_PEEK=.FALSE.
+        JPL=-999
 C
         DO JPLAN=1,NPLAN
          DO JEMET=1,NEMET
@@ -135,27 +143,47 @@ C
                JPHI2=JTHETA
              ENDIF
 C
-             READ(IUO2,2) JPL
+             IF(EOF_PEEK) THEN
+               DO JL=JLIN,JPLAN*NDP
+                 TAB(JL,1)=0.0
+                 TAB(JL,2)=0.0
+                 TAB(JL,3)=0.0
+                 TAB(JL,4)=0.0
+               ENDDO
+               GOTO 10
+             ENDIF
+             IF(.NOT.HAVE_PEEK) THEN
+               READ(IUO2,'(A)',END=9201) LINE_PK
+               READ(LINE_PK,2,ERR=9202) JPL
+               HAVE_PEEK=.TRUE.
+               GOTO 9203
+ 9202          JPL=0
+               HAVE_PEEK=.TRUE.
+               GOTO 9203
+ 9201          EOF_PEEK=.TRUE.
+               JPL=-999
+ 9203          CONTINUE
+             ENDIF
              IF(JPLAN.EQ.JPL) THEN
-               BACKSPACE IUO2
+               HAVE_PEEK=.FALSE.
+               HAS_PLAN(JPLAN)=.TRUE.
                IF(IDICHR.EQ.0) THEN
-                 READ(IUO2,2) JPL,JEM,DTHETA(JTHETA),DPHI(JPHI2),ECIN(JE
-     &),TAB(JLIN,1),TAB(JLIN,2)
+                 READ(LINE_PK,2) JPL,JEM,DTHETA(JTHETA),DPHI(JPHI2),
+     &ECIN(JE),TAB(JLIN,1),TAB(JLIN,2)
                  IF(I_EXT.EQ.-1) THEN
                    JLIN2=NTT+JLIN
                    READ(IUO2,25) TAB(JLIN2,1),TAB(JLIN2,2)
                  ENDIF
                ELSE
-                 READ(IUO2,22) JPL,JEM,DTHETA(JTHETA),DPHI(JPHI2),ECIN(J
-     &E),TAB(JLIN,1),TAB(JLIN,2),TAB(JLIN,3),TAB(JLIN,4)
+                 READ(LINE_PK,22) JPL,JEM,DTHETA(JTHETA),DPHI(JPHI2),
+     &ECIN(JE),TAB(JLIN,1),TAB(JLIN,2),TAB(JLIN,3),TAB(JLIN,4)
                  IF(I_EXT.EQ.-1) THEN
                    JLIN2=NTT+JLIN
-                   READ(IUO2,22) JPL,JEM,DTHETA(JTHETA),DPHI(JPHI2),ECIN
-     &(JE),TAB(JLIN2,1),TAB(JLIN2,2),TAB(JLIN2,3),TAB(JLIN2,4)
+                   READ(IUO2,22) JPL,JEM,DTHETA(JTHETA),DPHI(JPHI2),
+     &ECIN(JE),TAB(JLIN2,1),TAB(JLIN2,2),TAB(JLIN2,3),TAB(JLIN2,4)
                  ENDIF
                ENDIF
              ELSE
-               BACKSPACE IUO2
                DO JL=JLIN,JPLAN*NDP
                  TAB(JL,1)=0.0
                  TAB(JL,2)=0.0
@@ -215,6 +243,7 @@ C
            ENDIF
 C
            DO JPLAN=1,NPLAN
+            IF((NPLAN.GT.64).AND.(.NOT.HAS_PLAN(JPLAN))) CYCLE
 C
             SF_1=0.
             SR_1=0.
@@ -332,6 +361,7 @@ C
           ENDDO
          ENDDO
         ENDDO
+        IF(ALLOCATED(HAS_PLAN)) DEALLOCATE(HAS_PLAN)
 C
       ELSE
 C
