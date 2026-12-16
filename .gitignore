@@ -13,3 +13,7 @@ __pycache__/
 *.egg-info/
 *.bak
 code/src/msspec/VERSION
+
+# Documentation build and manuscript drafts
+site/
+paper/
