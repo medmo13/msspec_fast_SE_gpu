@@ -2270,6 +2270,10 @@ extern "C" int phagen_plot_cache_enabled(void) {
     return env_is_false("MSSPEC_PHAGEN_PLOT_CACHE") ? 0 : 1;
 }
 
+extern "C" int phagen_skip_plot_enabled(void) {
+    return env_is_true("MSSPEC_PHAGEN_SKIP_PLOT") ? 1 : 0;
+}
+
 extern "C" int phagen_vxc_compact_enabled(void) {
     return env_is_false("MSSPEC_PHAGEN_VXC_COMPACT") ? 0 : 1;
 }
@@ -7265,7 +7269,7 @@ extern "C" void phagen_fast_try_(int *ifast_handled) {
 
     // 9c. plot/plot_vc.dat (irho != 0) or plot/plot_v.dat (irho == 0), matching legacy cont_sub
     const auto t_plot0 = prof_now();
-    {
+    if (!phagen_skip_plot_enabled()) {
         struct PlotEntry {
             int c;
             double dist;
