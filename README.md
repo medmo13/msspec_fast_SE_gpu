@@ -4,6 +4,7 @@
 
 <p align="center">
 [![Documentation](https://img.shields.io/badge/Docs-MkDocs_Material-indigo?logo=materialformkdocs)](https://medmo13.github.io/msspec_fast_SE_gpu/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25308817.svg)](https://doi.org/10.5281/zenodo.25308817)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![CUDA](https://img.shields.io/badge/CUDA-GPU_Accelerated-76B900?logo=nvidia)](docs/methods.md)
 [![Fortran / C++ / Python](https://img.shields.io/badge/Stack-Python%20%7C%20C%2B%2B%20%7C%20Fortran%20%7C%20CUDA-teal)](docs/installation.md)
@@ -93,6 +94,7 @@ python tests/test_sparse_rcut.py
 @software{benaissa_msspec_fast_se_gpu,
   author  = {Benaissa, Mohammed},
   title   = {{MsSpec Fast GPU}: Exact Factorised Edge-DP Photoelectron Diffraction and CPU/GPU PHAGEN Potential/T-Matrix Solver},
+  doi     = {10.5281/zenodo.25308817},
   url     = {https://github.com/medmo13/msspec_fast_SE_gpu},
   license = {GPL-3.0-or-later}
 }
